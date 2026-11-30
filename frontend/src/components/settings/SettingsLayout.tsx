@@ -133,16 +133,20 @@ export function SettingsAside({
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="min-w-0 font-data text-[12.5px] break-words text-fg">{value}</span>
         {source ? (
-          <span title={SOURCE_COPY[source]} className="text-[12px] text-muted">
-            {SOURCE_WORD[source]}
-          </span>
+          <>
+            <span aria-hidden="true" title={SOURCE_COPY[source]} className="text-[12px] text-muted">
+              {SOURCE_WORD[source]}
+            </span>
+            <span className="sr-only">{SOURCE_COPY[source]}</span>
+          </>
         ) : null}
       </span>
     </div>
   )
 }
 
-/** The source as a word, beside the value. The sentence is its title. */
+/** The source as a word, beside the value. The sentence is its title for a
+    pointer and is read out in full to a screen reader, which a title is not. */
 const SOURCE_WORD: Record<SettingSource, string> = {
   default: 'default',
   environment: 'from env',
