@@ -14,9 +14,14 @@ import (
 // Tunnel lifetimes. The agent pings well inside the read deadline, so a tunnel
 // that a load balancer silently dropped is noticed within a heartbeat rather
 // than hanging until the first proxied request times out.
+//
+// Detection window after a hard node power-off: the read deadline is reset on
+// every pong, so the worst case is readTimeout from the last pong — at most
+// 45 s, since the agent pongs every heartbeatInterval (20 s) and two missed
+// pongs plus a small buffer comfortably fits inside that window.
 const (
 	heartbeatInterval = 20 * time.Second
-	readTimeout       = 60 * time.Second
+	readTimeout       = 45 * time.Second
 	writeTimeout      = 10 * time.Second
 	// maxFrame caps a single frame. Kubernetes objects are small; the ceiling
 	// exists so one agent cannot exhaust the server's memory.
