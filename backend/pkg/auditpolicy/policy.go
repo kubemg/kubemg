@@ -52,6 +52,10 @@ var Verbs = []string{
 //     the one read that hands out a credential rather than describing one, and a
 //     setting that hides it would turn the capability into a way to read every
 //     password in a namespace with nothing to show for it afterwards.
+//   - agent-connected / agent-disconnected: an agent tunnel coming up or going
+//     down. These are the lifecycle events a compromised node would want hidden —
+//     a silent reconnect from a new address is indistinguishable from a pod
+//     restart in the status page, but distinguishable in the trail.
 //   - agent-token-rotate / agent-displaced: a cluster's tunnel credential being
 //     replaced, and a live tunnel being taken over by a newer connection. The
 //     second is how somebody holding a leaked token becomes the agent; a trail
@@ -69,12 +73,14 @@ var Verbs = []string{
 // false for it anyway. Listing them is belt and braces: it makes the intent
 // explicit, and it survives somebody later adding one of these to Verbs.
 var alwaysRecorded = map[string]bool{
-	"replay":             true,
-	"recording-get":      true,
-	"recording-delete":   true,
-	"secret-reveal":      true,
-	"agent-token-rotate": true,
-	"agent-displaced":    true,
+	"replay":               true,
+	"recording-get":        true,
+	"recording-delete":     true,
+	"secret-reveal":        true,
+	"agent-connected":      true,
+	"agent-disconnected":   true,
+	"agent-token-rotate":   true,
+	"agent-displaced":      true,
 	"mfa-reset":          true,
 	"mfa-remove":         true,
 	"mfa-recovery-used":  true,

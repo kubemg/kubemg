@@ -36,6 +36,11 @@ const credentialSweepInterval = 30 * time.Second
 // Verbs KubeMG records about an agent's own connection. Neither is a Kubernetes
 // verb and neither is suppressible — see auditpolicy.
 const (
+	// VerbAgentConnected is written when an agent tunnel is first established.
+	VerbAgentConnected = "agent-connected"
+	// VerbAgentDisconnected is written when an agent tunnel closes — cleanly,
+	// on a credential retirement, or on an unexpected drop.
+	VerbAgentDisconnected = "agent-disconnected"
 	// VerbAgentDisplaced is a live tunnel being replaced by a newer connection
 	// presenting the same credential. A rolling agent Deployment does this for a
 	// moment on every upgrade; somebody holding a leaked token does it too, and
@@ -205,12 +210,14 @@ func (s *Server) serveTunnel(
 		s.recordDisplacement(cluster, displaced, tunnel, source)
 	}
 
+	connectedAt := time.Now().UTC()
 	s.recordState(cluster, db.AgentState{
 		Connected:         true,
 		AgentVersion:      hello.AgentVersion,
 		KubernetesVersion: hello.KubernetesVersion,
-		At:                time.Now().UTC(),
+		At:                connectedAt,
 	})
+	s.recordConnect(cluster, tunnel, source, connectedAt)
 	s.logger.Info("agent tunnel established",
 		slog.String("cluster", cluster.Name),
 		slog.Uint64("cluster_id", uint64(cluster.ID)),
@@ -266,11 +273,13 @@ func (s *Server) dropTunnel(tunnel *Tunnel, cluster *db.Cluster, cause error) {
 		message = "the in-cluster agent tunnel dropped unexpectedly"
 	}
 
+	disconnectedAt := time.Now().UTC()
 	s.recordState(cluster, db.AgentState{
 		Connected:     false,
 		StatusMessage: message,
-		At:            time.Now().UTC(),
+		At:            disconnectedAt,
 	})
+	s.recordDisconnect(cluster, tunnel, cause, disconnectedAt)
 	s.logger.Info("agent tunnel closed",
 		slog.String("cluster", cluster.Name),
 		slog.Uint64("cluster_id", uint64(cluster.ID)),
@@ -310,6 +319,69 @@ func (s *Server) recordDisplacement(cluster *db.Cluster, previous, next *Tunnel,
 		// Deployment has usually been up for days; a displacement seconds after
 		// a reconnect is worth a second look.
 		Duration: next.ConnectedAt.Sub(previous.ConnectedAt),
+	})
+}
+
+// recordConnect writes the audit record for an agent tunnel coming up. The
+// agent version and Kubernetes version go into the query string so an alarm or
+// SIEM forward carries them without needing a schema change.
+func (s *Server) recordConnect(cluster *db.Cluster, tunnel *Tunnel, source RequestSource, at time.Time) {
+	if s.auditor == nil {
+		return
+	}
+	query := url.Values{}
+	query.Set("agent_version", tunnel.AgentVersion)
+	query.Set("kubernetes_version", tunnel.KubernetesVersion)
+	query.Set("source", source.Addr)
+
+	s.auditor.Record(WithSource(context.Background(), source), Event{
+		At:        at,
+		Username:  AgentActor,
+		ClusterID: cluster.ID,
+		Cluster:   cluster.Name,
+		Verb:      VerbAgentConnected,
+		Method:    http.MethodGet,
+		Path:      "/agent/v1/tunnel?" + query.Encode(),
+		Resource:  "agent",
+		Status:    http.StatusOK,
+	})
+}
+
+// recordDisconnect writes the audit record for an agent tunnel going down.
+// cause is nil on a clean close, non-nil on an error or credential retirement.
+func (s *Server) recordDisconnect(cluster *db.Cluster, tunnel *Tunnel, cause error, at time.Time) {
+	if s.auditor == nil {
+		return
+	}
+	query := url.Values{}
+	query.Set("agent_version", tunnel.AgentVersion)
+	query.Set("connected_at", tunnel.ConnectedAt.Format(time.RFC3339))
+	query.Set("duration", at.Sub(tunnel.ConnectedAt).Truncate(time.Second).String())
+	if cause != nil && !websocket.IsCloseError(cause, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+		query.Set("reason", cause.Error())
+	}
+
+	status := http.StatusOK
+	var errMsg string
+	if errors.Is(tunnel.closeErr, ErrCredentialRetired) {
+		status = http.StatusUnauthorized
+		errMsg = ErrCredentialRetired.Error()
+	} else if cause != nil && !websocket.IsCloseError(cause, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+		status = http.StatusInternalServerError
+		errMsg = cause.Error()
+	}
+
+	s.auditor.Record(WithSource(context.Background(), RequestSource{Addr: tunnel.SourceAddr}), Event{
+		At:        at,
+		Username:  AgentActor,
+		ClusterID: cluster.ID,
+		Cluster:   cluster.Name,
+		Verb:      VerbAgentDisconnected,
+		Method:    http.MethodGet,
+		Path:      "/agent/v1/tunnel?" + query.Encode(),
+		Resource:  "agent",
+		Status:    status,
+		Error:     errMsg,
 	})
 }
 
