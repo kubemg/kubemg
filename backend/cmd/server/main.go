@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -388,7 +389,7 @@ func main() {
 			slog.String("addr", cfg.ListenAddr),
 			slog.String("certificate", tlsMaterial.certFile),
 		)
-		if err := newHTTPServer(cfg.ListenAddr, router.Handler()).ListenAndServeTLS(tlsMaterial.certFile, tlsMaterial.keyFile); err != nil {
+		if err := serveTLS(newHTTPServer(cfg.ListenAddr, router.Handler()), tlsMaterial.certFile, tlsMaterial.keyFile); err != nil {
 			log.Fatalf("server exited: %v", err)
 		}
 		return
@@ -483,7 +484,7 @@ func serveAgentListener(cfg config.Config, router http.Handler, material tlsMate
 	server := newHTTPServer(cfg.AgentListenAddr, api.AgentListenerHandler(router))
 	if cfg.TLS.Enabled {
 		logger.Info("serving the agent endpoint over https", slog.String("addr", cfg.AgentListenAddr))
-		if err := server.ListenAndServeTLS(material.certFile, material.keyFile); err != nil {
+		if err := serveTLS(server, material.certFile, material.keyFile); err != nil {
 			log.Fatalf("agent listener exited: %v", err)
 		}
 		return
@@ -516,6 +517,17 @@ const headerTimeout = 10 * time.Second
 // or not) and the metrics port.
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: headerTimeout}
+}
+
+// serveTLS starts srv over TLS, picking up renewed certificates without a
+// restart. It uses certs.Reloader as the GetCertificate callback so Go re-reads
+// certFile and keyFile within reloadTTL of a renewal landing on disk, rather
+// than holding the certificate that was current at boot for the life of the
+// process.
+func serveTLS(srv *http.Server, certFile, keyFile string) error {
+	srv.TLSConfig = &tls.Config{GetCertificate: certs.Reloader(certFile, keyFile)}
+	// Empty strings: the certificate comes from TLSConfig.GetCertificate.
+	return srv.ListenAndServeTLS("", "")
 }
 
 // The metrics listener can bound the whole request where the API cannot: a
