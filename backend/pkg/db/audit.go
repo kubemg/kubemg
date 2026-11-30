@@ -179,6 +179,10 @@ type AuditStats struct {
 	Total   int64 `json:"total"`
 	Failed  int64 `json:"failed"`
 	Streams int64 `json:"streams"`
+	// Recorded is whether the trail holds anything at all, inside the window
+	// or not. A quiet day on a busy install reads as zeros; only an install
+	// that has never recorded a call has nothing to summarize.
+	Recorded bool `json:"recorded"`
 }
 
 // AuditSummary counts what happened in a window, so the page can lead with the
@@ -192,7 +196,8 @@ func (s *Store) AuditSummary(ctx context.Context, since time.Time) (AuditStats, 
 		SELECT
 			COUNT(*) AS total,
 			COUNT(*) FILTER (WHERE (error <> '' AND error IS NOT NULL) OR status >= 400) AS failed,
-			COUNT(*) FILTER (WHERE streaming = true AND phase = 'open') AS streams
+			COUNT(*) FILTER (WHERE streaming = true AND phase = 'open') AS streams,
+			EXISTS (SELECT 1 FROM audit_events) AS recorded
 		FROM audit_events
 		WHERE at >= ?`, since).Scan(&stats).Error
 	if err != nil {

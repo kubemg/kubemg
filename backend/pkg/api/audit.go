@@ -167,6 +167,7 @@ func (s *server) auditSummary(c *gin.Context) {
 		"total":        stats.Total,
 		"failed":       stats.Failed,
 		"streams":      stats.Streams,
+		"recorded":     stats.Recorded,
 		"window_hours": int(auditWindow.Hours()),
 	})
 }

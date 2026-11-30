@@ -347,6 +347,9 @@ export function AuditTrail() {
         {summary ? (
           <StatTiles
             counts={[summary.total, summary.failed, summary.streams]}
+            // The tiles read a fixed day, the list any window: zeros above a
+            // full week are a quiet day, not an empty install.
+            empty={summary.recorded === undefined ? undefined : !summary.recorded}
             className="grid grid-cols-1 gap-4 sm:grid-cols-3"
           >
             <StatTile
