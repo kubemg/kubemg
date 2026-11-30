@@ -89,16 +89,16 @@ export function MetricsChart({
         <EmptyState
           icon={<LineChart aria-hidden="true" className="size-5" />}
           title="No metrics datasource"
-        >
-          This cluster has no metrics backend registered, so there is no history to
-          read - the live meters are all kubemg can show.
-          {onConfigure ? (
-            <span className="mt-3 block">
+          action={
+            onConfigure ? (
               <Button type="button" onClick={onConfigure}>
                 Configure a datasource
               </Button>
-            </span>
-          ) : null}
+            ) : undefined
+          }
+        >
+          This cluster has no metrics backend registered, so there is no history to
+          read - the live meters are all kubemg can show.
         </EmptyState>
       </div>
     )
