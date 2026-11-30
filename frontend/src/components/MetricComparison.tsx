@@ -35,11 +35,18 @@ export function MetricComparison({
   namespace,
   /** Rendered instead of the table when the cluster has no metrics datasource. */
   onConfigure,
+  /**
+   * When true and the datasource is absent, renders nothing instead of an empty
+   * state card. Use when a sibling chart on the same page already carries the
+   * "no datasource" message.
+   */
+  suppressMissing,
 }: {
   cluster: Cluster
   kinds: ComparisonKind[]
   namespace?: string
   onConfigure?: () => void
+  suppressMissing?: boolean
 }) {
   const { range } = useTimeRange()
   const [kind, setKind] = useState<MetricKind>(kinds[0]?.kind ?? 'cluster_cpu_by_namespace')
@@ -69,6 +76,7 @@ export function MetricComparison({
   }, [load])
 
   if (missing) {
+    if (suppressMissing) return null
     return (
       <div className="card p-4">
         <EmptyState
