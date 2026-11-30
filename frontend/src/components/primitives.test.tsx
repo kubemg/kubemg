@@ -349,4 +349,23 @@ describe('StatTiles', () => {
     tiles([0, 3, 0])
     expect(screen.getAllByText(/^Tile /)).toHaveLength(3)
   })
+
+  it('lets a caller that knows there is something to count keep a row of zeros', () => {
+    render(
+      <StatTiles counts={[0, 0]} empty={false} className="grid">
+        <StatTile icon={Server} label="Calls" value={0} />
+        <StatTile icon={Server} label="Failed" value={0} />
+      </StatTiles>,
+    )
+    expect(screen.getByText('Calls')).toBeTruthy()
+  })
+
+  it('lets a caller that knows there is nothing hide the row', () => {
+    const { container } = render(
+      <StatTiles counts={[2]} empty className="grid">
+        <StatTile icon={Server} label="Calls" value={2} />
+      </StatTiles>,
+    )
+    expect(container.innerHTML).toBe('')
+  })
 })

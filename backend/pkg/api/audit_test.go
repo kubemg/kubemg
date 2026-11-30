@@ -223,16 +223,50 @@ func TestAuditSummary(t *testing.T) {
 		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
 	}
 
-	body := decode[map[string]int64](t, rec)
-	if body["total"] != 4 {
-		t.Fatalf("the summary should cover the window only, got %d", body["total"])
+	body := decode[auditSummaryBody](t, rec)
+	if body.Total != 4 {
+		t.Fatalf("the summary should cover the window only, got %d", body.Total)
 	}
-	if body["failed"] != 1 {
-		t.Fatalf("failed = %d, want 1", body["failed"])
+	if body.Failed != 1 {
+		t.Fatalf("failed = %d, want 1", body.Failed)
 	}
 	// A stream writes two records but is one session.
-	if body["streams"] != 1 {
-		t.Fatalf("streams = %d, want 1 session", body["streams"])
+	if body.Streams != 1 {
+		t.Fatalf("streams = %d, want 1 session", body.Streams)
+	}
+	if !body.Recorded {
+		t.Fatal("a trail with records should say so")
+	}
+}
+
+type auditSummaryBody struct {
+	Total    int64 `json:"total"`
+	Failed   int64 `json:"failed"`
+	Streams  int64 `json:"streams"`
+	Recorded bool  `json:"recorded"`
+}
+
+// The console hides the headline tiles only on an install that has never
+// recorded a call. A quiet day is zeros, and zeros are worth showing above a
+// list read over a longer window, so the summary tells the two apart.
+func TestAuditSummaryTellsAQuietDayFromAnEmptyTrail(t *testing.T) {
+	env := newTestEnv(t)
+	admin := env.store.addUser("admin", "pw", db.RoleAdmin)
+
+	rec := env.do(t, http.MethodGet, "/api/v1/audit/summary", env.tokenFor(t, admin), nil)
+	if body := decode[auditSummaryBody](t, rec); body.Recorded || body.Total != 0 {
+		t.Fatalf("an empty trail should read as never recorded, got %+v", body)
+	}
+
+	env.store.addAuditEvent(db.AuditEvent{UserID: admin.ID, Verb: "get", Status: 200, At: time.Now().Add(-72 * time.Hour)})
+
+	rec = env.do(t, http.MethodGet, "/api/v1/audit/summary", env.tokenFor(t, admin), nil)
+	body := decode[auditSummaryBody](t, rec)
+	if body.Total != 0 {
+		t.Fatalf("a record outside the window should not be counted, got %d", body.Total)
+	}
+	if !body.Recorded {
+		t.Fatal("a quiet day on a trail with older records should still read as recorded")
 	}
 }
 
