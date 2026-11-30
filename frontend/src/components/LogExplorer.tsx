@@ -95,16 +95,16 @@ export function LogExplorer({
         <EmptyState
           icon={<ScrollText aria-hidden="true" className="size-5" />}
           title="No logs datasource"
-        >
-          This cluster ships its logs nowhere kubemg knows about, so there is no history
-          to search - a pod&rsquo;s own log is all there is, and it goes when the pod does.
-          {onConfigure ? (
-            <span className="mt-3 block">
+          action={
+            onConfigure ? (
               <Button type="button" onClick={onConfigure}>
                 Configure a datasource
               </Button>
-            </span>
-          ) : null}
+            ) : undefined
+          }
+        >
+          This cluster ships its logs nowhere kubemg knows about, so there is no history
+          to search - a pod&rsquo;s own log is all there is, and it goes when the pod does.
         </EmptyState>
       </div>
     )
