@@ -907,17 +907,23 @@ export function StatTile({
  *
  * `counts` are the figures the tiles read, not what a filter left: a filter that
  * matches nothing is not an empty install, and its tiles stay.
+ *
+ * `empty`, where the caller knows it, says whether there is anything to count
+ * at all and decides instead of the counts: tiles that read a fixed window are
+ * all zeros on a quiet day of a busy install, and that is worth showing.
  */
 export function StatTiles({
   counts,
+  empty,
   className,
   children,
 }: {
   counts: number[]
+  empty?: boolean
   className: string
   children: ReactNode
 }) {
-  if (counts.every((count) => count === 0)) return null
+  if (empty ?? counts.every((count) => count === 0)) return null
   return <div className={className}>{children}</div>
 }
 

@@ -749,6 +749,9 @@ export interface AuditSummary {
   total: number
   failed: number
   streams: number
+  /** Whether the trail holds anything at all, in the window or not. Absent
+      from a server that predates it. */
+  recorded?: boolean
   window_hours: number
 }
 

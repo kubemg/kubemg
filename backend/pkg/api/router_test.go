@@ -782,7 +782,7 @@ func (f *fakeStore) ExportAuditEvents(
 }
 
 func (f *fakeStore) AuditSummary(_ context.Context, since time.Time) (db.AuditStats, error) {
-	var stats db.AuditStats
+	stats := db.AuditStats{Recorded: len(f.audit) > 0}
 	for _, event := range f.audit {
 		if event.At.Before(since) {
 			continue

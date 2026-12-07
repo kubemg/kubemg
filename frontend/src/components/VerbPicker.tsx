@@ -1,6 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, Search } from 'lucide-react'
+import { panelLeft } from '../lib/placement'
+
+/** The panel's width, as `w-64` draws it. */
+const PANEL_WIDTH = 256
 
 /** A set of verbs under one heading in the picker. */
 export interface VerbGroup {
@@ -38,7 +42,7 @@ export function VerbPicker({
 
   function place() {
     const box = triggerRef.current?.getBoundingClientRect()
-    if (box) setRect({ top: box.bottom + 4, left: box.left })
+    if (box) setRect({ top: box.bottom + 4, left: panelLeft(box.left, PANEL_WIDTH, window.innerWidth) })
   }
 
   function close() {

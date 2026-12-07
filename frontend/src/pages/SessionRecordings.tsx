@@ -212,7 +212,7 @@ export function SessionRecordings() {
   return (
     <AppShell
       title="Session recordings"
-      description="Every shell session, replayable. Watching one is audited."
+      description="Every exec and attach, replayable. Viewing is audited."
       docs={DOCS.pages.recordings}
       actions={
         <Button onClick={() => void load()} disabled={loading}>
