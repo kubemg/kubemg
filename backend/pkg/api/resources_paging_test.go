@@ -362,13 +362,13 @@ func TestWalkListPagesStopsWhenOneObjectIsTooLarge(t *testing.T) {
 
 func TestPageSizeFor(t *testing.T) {
 	cases := map[string]int{
-		"/api/v1/pods":                                  listPageSize,
+		"/api/v1/pods": listPageSize,
 		"/api/v1/namespaces/team-a/pods?labelSelector=x": listPageSize,
-		"/api/v1/secrets":                               smallPageSize,
-		"/api/v1/namespaces/team-a/configmaps":          smallPageSize,
-		helmSecretsPath("", ""):                         helmPageSize,
-		helmSecretsPath("team-a", "web"):                helmPageSize,
-		"/apis/example.com/v1/namespaces/a/widgets":     listPageSize,
+		"/api/v1/secrets":                           smallPageSize,
+		"/api/v1/namespaces/team-a/configmaps":      smallPageSize,
+		helmSecretsPath("", ""):                     helmPageSize,
+		helmSecretsPath("team-a", "web"):            helmPageSize,
+		"/apis/example.com/v1/namespaces/a/widgets": listPageSize,
 	}
 	for path, want := range cases {
 		if got := pageSizeFor(path); got != want {
