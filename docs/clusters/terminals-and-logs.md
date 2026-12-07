@@ -34,7 +34,7 @@ A browser cannot set headers on a WebSocket, so the console exchanges your sessi
 - the call is not a WebSocket upgrade (`400`);
 - the browser's `Origin` is not one the console is served from (`403`). kubectl sends no `Origin`, so this check never applies to it.
 
-**A shell is recorded.** Every `exec`/`attach` is saved as a gzipped [asciinema](https://asciinema.org) cast, encrypted at rest when a recording key is configured, with keystrokes optionally excluded. A line above the terminal always says what is captured and whether it is encrypted. See [Session recording](../audit/session-recording.md).
+**A shell is recorded.** Every `exec`/`attach` is saved as a gzipped [asciinema](https://asciinema.org) cast, encrypted at rest when a recording key is configured. Keystrokes are left out unless the operator turns input capture on. A line above the terminal always says what is captured and whether it is encrypted. See [Session recording](../audit/session-recording.md).
 
 ### How much one message may carry
 

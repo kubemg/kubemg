@@ -99,7 +99,7 @@ See [TLS and certificates](tls.md) for the full detail - this is the summary.
 | `KUBEMG_SESSION_RECORDING_DIR` | `/var/lib/kubemg/recordings` | Where `.cast.gz` recordings are written. **Mount this on a persistent volume.** |
 | `KUBEMG_SESSION_RECORDING_MAX_BYTES` | recorder's own default (32 MiB) | Per-recording cap; `0` (or unset) takes the built-in default. |
 | `KUBEMG_SESSION_RECORDING_KEY` | - | 32 bytes, hex or base64 (`openssl rand -base64 32`). Encrypts recordings at rest. Unset, recordings are written in plaintext and the server warns loudly at boot - this is the documented default every existing install starts in, so the warning is informational rather than an error. **Keep the key out of the backup that holds the recordings volume** - a key stored beside the ciphertext it protects defends against nothing, and losing it loses the recordings. |
-| `KUBEMG_SESSION_RECORDING_INPUT` | `true` | Record keystrokes as well as output. `false` keeps only what the container printed - set this where operators type credentials into interactive tools, since that's exactly what a prompt refuses to echo and therefore what dropping input actually loses. |
+| `KUBEMG_SESSION_RECORDING_INPUT` | `false` | Record keystrokes as well as output. Off by default: a pty already echoes ordinary typing, so input capture adds only what a prompt refuses to echo, such as a password or a pasted token. Turn it on only where keystroke forensics outweigh storing those. Before 0.17.4 the default was `true`. |
 
 ## Caching
 
@@ -174,7 +174,7 @@ KUBEMG_AGENT_NAMESPACE=kubemg-system
 KUBEMG_AUDIT_RETENTION_DAYS=30                # also editable at runtime from Settings
 KUBEMG_SESSION_RECORDING_ENABLED=true
 KUBEMG_SESSION_RECORDING_KEY=CHANGE_ME        # openssl rand -base64 32 - keep out of the recordings backup
-KUBEMG_SESSION_RECORDING_INPUT=true
+KUBEMG_SESSION_RECORDING_INPUT=false          # true also stores what prompts do not echo (passwords, pasted tokens)
 
 # --- database ---------------------------------------------------------------
 DB_SSLMODE=require                            # against anything but a loopback/private Postgres
