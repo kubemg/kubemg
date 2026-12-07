@@ -142,9 +142,43 @@ func TestCallRefusesAnAnswerThatExpandsPastTheCeiling(t *testing.T) {
 	if !errors.As(err, &callErr) || callErr.Status != http.StatusBadGateway {
 		t.Fatalf("Call = %v, want a 502", err)
 	}
+	if !IsResponseTooLarge(err) {
+		t.Fatal("a body refused for its decoded size must be marked TooLarge, so a list can ask for less")
+	}
 
 	events := h.audit.events()
 	if len(events) != 1 || events[0].Status != http.StatusBadGateway || events[0].Error == "" {
 		t.Fatalf("audit = %+v, want one failed record", events)
+	}
+}
+
+// The agent's own size refusal arrives as a response error string; it is marked
+// TooLarge too, while any other agent error is not (#401).
+func TestCallMarksTheAgentsSizeRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		agentErr string
+		tooLarge bool
+	}{
+		{agentResponseTooLarge, true},
+		{errResponseTooLarge.Error(), true},
+		{"dial tcp 10.0.0.1:443: connect: connection refused", false},
+	} {
+		h := newHarness(t)
+		cluster := h.addCluster(1, "prod-eu", "kmg_valid")
+		user := h.addUser(10, "alice", db.SystemRoleUser)
+		agentErr := tc.agentErr
+		if _, err := h.dialAgent("kmg_valid", func(Request) Response { return Response{Error: agentErr} }); err != nil {
+			t.Fatalf("dial agent: %v", err)
+		}
+		waitFor(t, func() bool { return h.gateway.Registry().Connected(1) })
+
+		grant := db.UserClusterAccess{UserID: user.ID, ClusterID: cluster.ID, K8sRole: db.K8sRoleView}
+		_, err := h.proxy.Call(context.Background(), user, cluster, grant, http.MethodGet, "/api/v1/secrets", nil, nil)
+		if err == nil {
+			t.Fatalf("%q: Call succeeded", tc.agentErr)
+		}
+		if got := IsResponseTooLarge(err); got != tc.tooLarge {
+			t.Errorf("%q: IsResponseTooLarge = %v, want %v", tc.agentErr, got, tc.tooLarge)
+		}
 	}
 }
