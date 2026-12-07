@@ -54,7 +54,9 @@ kubectl create secret generic kubemg-keys -n kubemg \
 `KUBEMG_SESSION_RECORDING_KEY` encrypts recordings. **Keep a copy of both
 outside the cluster:** the server will not start without the secret key. The
 Secret may also carry `KUBEMG_ADMIN_PASSWORD` and `JWT_SECRET`; every key is
-optional.
+optional. See [Credentials encrypted at rest](database.md#credentials-encrypted-at-rest)
+for the full impact of losing the key, how to retrieve it from a running
+install for backup, and the step-by-step rotation procedure.
 
 ```bash
 helm install kubemg oci://ghcr.io/kubemg/charts/kubemg \

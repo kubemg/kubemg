@@ -121,11 +121,41 @@ usable with the key it was encrypted under:
   generated signing key is replaced by a new one, which signs everyone out
   and invalidates every issued kubeconfig.
 
+  **Agent connectivity is fully disrupted.** Every agent cluster loses its
+  tunnel immediately. Connectivity is not restored until an operator generates
+  a new registration token and re-applies the agent install package to that
+  cluster — there is no way to skip this step. Plan accordingly before you
+  migrate or rebuild the management plane without the original key.
+
 Keep the key in a secret manager or a sealed store that is backed up on its
 own schedule - **never inside the database backup it protects**, where it
 would protect nothing. `JWT_SECRET` from the environment still takes
 precedence over the stored signing key, and is recommended for any
 production install alongside `KUBEMG_SECRET_KEY`.
+
+### Backing up the key
+
+The key must be backed up separately from the database. How to export it
+depends on where kubemg runs:
+
+**Kubernetes (Helm)** — the Helm install guide creates a `kubemg-keys`
+Secret. Retrieve and store the value where the database backup is not:
+
+```bash
+kubectl get secret kubemg-keys -n kubemg \
+  -o jsonpath='{.data.KUBEMG_SECRET_KEY}' | base64 -d
+```
+
+Store the output in a secret manager (AWS Secrets Manager, GCP Secret
+Manager, HashiCorp Vault, Azure Key Vault, 1Password Secrets Automation) or
+print it and keep it with your runbook. If you use an `existingSecret`
+pointing to a secret manager, the manager's own backup policy covers it;
+document which secret and which version.
+
+**Docker Compose** — the key is typically in the `.env` file. Keep a copy in
+your secrets store or in an encrypted backup that is not stored beside the
+database dump. The [Docker Compose backup section](docker-compose.md#backup)
+says what to include.
 
 ### Rotating the key
 
