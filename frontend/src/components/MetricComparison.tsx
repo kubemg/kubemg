@@ -74,16 +74,16 @@ export function MetricComparison({
         <EmptyState
           icon={<TrendingUp aria-hidden="true" className="size-5" />}
           title="No metrics datasource"
-        >
-          Ranking a window against the one before it needs a metrics backend to read
-          history from. The live meters are all kubemg can show without one.
-          {onConfigure ? (
-            <span className="mt-3 block">
+          action={
+            onConfigure ? (
               <Button type="button" onClick={onConfigure}>
                 Configure a datasource
               </Button>
-            </span>
-          ) : null}
+            ) : undefined
+          }
+        >
+          Ranking a window against the one before it needs a metrics backend to read
+          history from. The live meters are all kubemg can show without one.
         </EmptyState>
       </div>
     )
