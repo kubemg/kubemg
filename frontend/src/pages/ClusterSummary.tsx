@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import {
@@ -424,6 +424,9 @@ function AdminDashboard({ cluster, username }: { cluster: Cluster; username: str
     'cluster-summary.admin.connection',
     user?.id ?? null,
   )
+  // Stable id for the integrations section so the CPU chart's "configure"
+  // action can scroll to it without a fixed string that could collide.
+  const integrationsId = useId()
 
   return (
     <>
@@ -489,8 +492,25 @@ function AdminDashboard({ cluster, username }: { cluster: Cluster; username: str
                   room they sit side by side rather than a screen apart. Below xl
                   they stack: half of a narrow column is not a chart. */}
               <div className="grid gap-3 xl:grid-cols-2">
-                <MetricsChart cluster={cluster} title="Cluster CPU" metric="cluster_cpu" />
-                <MetricsChart cluster={cluster} title="Cluster memory" metric="cluster_memory" />
+                <MetricsChart
+                  cluster={cluster}
+                  title="Cluster CPU"
+                  metric="cluster_cpu"
+                  onConfigure={() =>
+                    document
+                      .getElementById(integrationsId)
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                  }
+                />
+                {/* suppressMissing: the CPU chart above already carries the
+                    "no datasource" empty state; a second identical card beside
+                    it is noise, not information. */}
+                <MetricsChart
+                  cluster={cluster}
+                  title="Cluster memory"
+                  metric="cluster_memory"
+                  suppressMissing
+                />
               </div>
             </>
           )}
@@ -499,7 +519,9 @@ function AdminDashboard({ cluster, username }: { cluster: Cluster; username: str
               question somebody opening a cluster page arrived with — and
               it is a table because reading a rank off a chart with forty
               lines is not reading. */}
-          <MetricComparison cluster={cluster} kinds={CLUSTER_READINGS} />
+          {/* suppressMissing: same reason as the memory chart above — when no
+              datasource is configured the CPU chart already says so once. */}
+          <MetricComparison cluster={cluster} kinds={CLUSTER_READINGS} suppressMissing />
         </section>
       ) : null}
 
@@ -509,19 +531,22 @@ function AdminDashboard({ cluster, username }: { cluster: Cluster; username: str
           never embeds, since kubemg stores no session for another tool — and
           what its Explore sidebar offers. The last only exists for a cluster
           KubeMG can read the CRDs of, which is the agent path, and it curates
-          the navigation, never the access. */}
-      <Panel
-        title="Integrations"
-        description="What this cluster is wired to: where its history and alerts come from, the other tools it is operated from, the scanner its vulnerability alerts read, and what its Explore sidebar offers."
-        bodyClassName="flex flex-col gap-7 p-5"
-      >
-        <DatasourcePanel cluster={cluster} bare />
-        <ConsolesPanel cluster={cluster} bare />
-        {/* The scanner's reports are read through the agent, as KubeMG — a
-            direct-mode cluster has no path to them. */}
-        {viaAgent ? <VulnScanningPanel cluster={cluster} bare /> : null}
-        {viaAgent ? <CrdVisibilityPanel cluster={cluster} bare /> : null}
-      </Panel>
+          the navigation, never the access. The id is the scroll target for the
+          CPU chart's "configure" action when no datasource is registered. */}
+      <div id={integrationsId}>
+        <Panel
+          title="Integrations"
+          description="What this cluster is wired to: where its history and alerts come from, the other tools it is operated from, the scanner its vulnerability alerts read, and what its Explore sidebar offers."
+          bodyClassName="flex flex-col gap-7 p-5"
+        >
+          <DatasourcePanel cluster={cluster} bare />
+          <ConsolesPanel cluster={cluster} bare />
+          {/* The scanner's reports are read through the agent, as KubeMG — a
+              direct-mode cluster has no path to them. */}
+          {viaAgent ? <VulnScanningPanel cluster={cluster} bare /> : null}
+          {viaAgent ? <CrdVisibilityPanel cluster={cluster} bare /> : null}
+        </Panel>
+      </div>
 
       <AccessPath cluster={cluster} username={username} />
 
