@@ -133,6 +133,11 @@ A release that asks something beyond pulling the image is listed here.
 - **0.17.3**, from 0.17.2: a dependency security release, with no schema step, no new setting, and the tunnel protocol and the agent's roles unchanged, so a 0.17.2 agent stays attached.
     - **Re-apply every agent's install package** when convenient. The agent moves to a `gorilla/websocket` build that draws the WebSocket mask key from a cryptographic source (GO-2026-6278); an agent keeps its old image until it is re-applied, and nothing stops working in the meantime.
     - The server moves to `gosaml2` v0.12.0 and `goxmldsig` v1.6.1 (CVE-2026-128073, a panic while decrypting an encrypted assertion). kubemg does not configure an assertion decryption key, so the affected path was not reachable; the bump clears the finding from image scanners.
+- **0.17.4**, from 0.17.3: a security and bug-fix release, with no schema step and the tunnel protocol and the agent's roles unchanged, so a 0.17.3 agent stays attached and re-applying it is optional.
+    - **Keystrokes are no longer recorded by default.** `KUBEMG_SESSION_RECORDING_INPUT` now defaults to `false`: a recording keeps what the container printed, which already echoes ordinary typing, and no longer stores what a prompt refused to echo, such as a password or a pasted token. An install that sets the variable keeps its value, and recordings made before keep the input they captured. Set it to `true` only where keystroke forensics outweigh storing those ([Session recording](../audit/session-recording.md#keystroke-capture)).
+    - **Helm releases and large Secrets or ConfigMaps lists load in the console.** A list page the agent refused for its size (8 MiB) is now asked for again in smaller pages instead of failing the whole view, and Secrets, ConfigMaps and Helm release records are read in smaller pages from the start.
+    - **A webhook that does not answer no longer delays other alarm channels.** Each channel delivers from its own queue, so a dead endpoint holds only its own alarms, still in order.
+    - The console moves to `react-router` 8.5.3 (CVE-2026-139995, CVE-2026-139996, CVE-2026-139998).
 
 An install that runs from a clone of the repository has one more thing to get right: see [Upgrading a git checkout](#upgrading-a-git-checkout).
 

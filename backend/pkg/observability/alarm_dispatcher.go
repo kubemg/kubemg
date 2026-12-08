@@ -29,7 +29,7 @@ import (
  * ever see: a refused kubectl never reached the API server, so there is no event
  * for it anywhere but here.
  *
- * Three properties are load-bearing:
+ * Four properties are load-bearing:
  *
  *   - Observe never blocks and never fails a caller. It is called from the audit
  *     path, which is beside a proxied request. A webhook endpoint that has gone
@@ -42,6 +42,11 @@ import (
  *   - The rule set is cached and refreshed on a timer rather than read per signal.
  *     A rule set is a handful of rows edited a few times a year and matched
  *     thousands of times an hour.
+ *   - Each channel delivers from its own queue. One dead webhook costs about 22s
+ *     per alarm (two attempts and a retry delay), and with one shared loop that
+ *     was 22s added to every other channel's alarms too. A channel's alarms still
+ *     go out in order, and a channel that cannot keep up drops its own deliveries
+ *     (counted, and with its cool-off given back) rather than anyone else's.
  */
 
 // Dispatcher delivery limits.
@@ -68,6 +73,14 @@ const (
 	// an unbounded map keyed by cluster/namespace/object is a memory leak with a
 	// fleet-sized denominator.
 	cooloffCapacity = 4096
+	// laneQueueSize is how many matched deliveries one channel may have waiting.
+	// Each channel drains its own queue, so a dead endpoint (two attempts of up
+	// to alarmDeliveryTimeout each, plus the retry delay: about 22s) delays only
+	// that channel's alarms, never another's (#305).
+	laneQueueSize = 64
+	// laneIdle is how long a channel's lane waits for work before its goroutine
+	// exits. The next delivery starts it again.
+	laneIdle = 5 * time.Minute
 )
 
 // SignalSource says which stream a signal came from, and therefore which half of
@@ -165,7 +178,24 @@ type Dispatcher struct {
 	cooloffMu sync.Mutex
 	cooloff   map[string]time.Time
 
+	// lanes holds one delivery queue per channel, each drained by its own
+	// goroutine. lanesMu guards the map, and every send into a lane happens under
+	// it, so a lane is never retired while a delivery is being handed to it.
+	lanesMu  sync.Mutex
+	lanes    map[uint]chan delivery
+	inFlight sync.WaitGroup
+	laneDrop int64
+
 	done chan struct{}
+}
+
+// delivery is one matched signal on its way to one channel.
+type delivery struct {
+	ctx     context.Context
+	rule    db.AlarmRule
+	channel db.AlarmChannel
+	signal  Signal
+	claim   string
 }
 
 // DispatcherOptions wires the dispatcher.
@@ -200,6 +230,7 @@ func NewDispatcher(opts DispatcherOptions) *Dispatcher {
 		queue:    make(chan Signal, alarmQueueSize),
 		channels: map[uint]db.AlarmChannel{},
 		cooloff:  map[string]time.Time{},
+		lanes:    map[uint]chan delivery{},
 		done:     make(chan struct{}),
 	}
 }
@@ -281,8 +312,12 @@ func (d *Dispatcher) Run(ctx context.Context) {
 	}
 }
 
-// Wait blocks until Run has returned.
-func (d *Dispatcher) Wait() { <-d.done }
+// Wait blocks until Run has returned and every delivery already handed to a
+// channel has finished.
+func (d *Dispatcher) Wait() {
+	<-d.done
+	d.inFlight.Wait()
+}
 
 // Refresh re-reads the rules and channels. A read failure keeps the previous set
 // rather than disarming: alarms going quiet because a database blipped is the
@@ -333,16 +368,81 @@ func (d *Dispatcher) deliver(ctx context.Context, signal Signal) {
 		// The cool-off is per rule *and* per fingerprint: two rules watching the
 		// same event for different audiences must both fire, and the same rule
 		// firing on the same pod every ten seconds must not.
-		if !d.claim(rule, signal) {
+		key, claimed := d.claim(rule, signal)
+		if !claimed {
 			continue
 		}
-		d.send(ctx, rule, channel, signal)
+		d.enqueue(delivery{ctx: ctx, rule: rule, channel: channel, signal: signal, claim: key})
+	}
+}
+
+// enqueue hands a delivery to its channel's lane, starting the lane if it is not
+// running. It never blocks: a channel whose queue is full drops the delivery,
+// counted and logged, and gives back the cool-off it claimed, so the next
+// occurrence of the same signal is not silenced by one that never went out.
+func (d *Dispatcher) enqueue(job delivery) {
+	d.lanesMu.Lock()
+	lane, running := d.lanes[job.channel.ID]
+	if !running {
+		lane = make(chan delivery, laneQueueSize)
+		d.lanes[job.channel.ID] = lane
+		go d.drain(job.channel.ID, lane)
+	}
+	d.inFlight.Add(1)
+	select {
+	case lane <- job:
+		d.lanesMu.Unlock()
+		return
+	default:
+	}
+	d.inFlight.Done()
+	d.laneDrop++
+	dropped := d.laneDrop
+	d.lanesMu.Unlock()
+
+	d.release(job.claim)
+	if dropped == 1 || dropped%100 == 0 {
+		d.logger.Error("alarm channel is not keeping up, dropping deliveries",
+			slog.String("channel", job.channel.Name),
+			slog.Int64("dropped_total", dropped))
+	}
+}
+
+// drain delivers one channel's queue in order until it has been idle for
+// laneIdle. It retires itself under lanesMu, and only when the queue is empty,
+// so nothing handed to it is stranded.
+func (d *Dispatcher) drain(id uint, lane chan delivery) {
+	idle := time.NewTimer(laneIdle)
+	defer idle.Stop()
+	for {
+		select {
+		case job := <-lane:
+			d.send(job.ctx, job.rule, job.channel, job.signal)
+			d.inFlight.Done()
+			if !idle.Stop() {
+				select {
+				case <-idle.C:
+				default:
+				}
+			}
+			idle.Reset(laneIdle)
+		case <-idle.C:
+			d.lanesMu.Lock()
+			if len(lane) == 0 {
+				delete(d.lanes, id)
+				d.lanesMu.Unlock()
+				return
+			}
+			d.lanesMu.Unlock()
+			idle.Reset(laneIdle)
+		}
 	}
 }
 
 // claim reserves this rule/fingerprint pair for its cool-off window, reporting
-// false when a recent delivery already covers it.
-func (d *Dispatcher) claim(rule db.AlarmRule, signal Signal) bool {
+// false when a recent delivery already covers it. The key is handed back so a
+// delivery that is dropped before it is sent can release it.
+func (d *Dispatcher) claim(rule db.AlarmRule, signal Signal) (string, bool) {
 	window := time.Duration(rule.CooloffSeconds) * time.Second
 	if window <= 0 {
 		window = defaultCooloff
@@ -354,7 +454,7 @@ func (d *Dispatcher) claim(rule db.AlarmRule, signal Signal) bool {
 	defer d.cooloffMu.Unlock()
 
 	if until, seen := d.cooloff[key]; seen && now.Before(until) {
-		return false
+		return key, false
 	}
 	if len(d.cooloff) >= cooloffCapacity {
 		// Drop everything already expired first; if that is not enough, the table
@@ -373,7 +473,14 @@ func (d *Dispatcher) claim(rule db.AlarmRule, signal Signal) bool {
 		}
 	}
 	d.cooloff[key] = now.Add(window)
-	return true
+	return key, true
+}
+
+// release gives back a cool-off claimed for a delivery that never went out.
+func (d *Dispatcher) release(key string) {
+	d.cooloffMu.Lock()
+	delete(d.cooloff, key)
+	d.cooloffMu.Unlock()
 }
 
 // fingerprintOf falls back to the signal's own identifying fields when the

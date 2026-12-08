@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -228,7 +229,7 @@ func TestDispatcherDeliversAMatchingSignal(t *testing.T) {
 	}
 
 	d := newTestDispatcher(t, store)
-	d.deliver(context.Background(), Signal{
+	d.deliverSync(context.Background(), Signal{
 		Source: SourceClusterEvent, At: time.Now().UTC(),
 		ClusterID: 3, Cluster: "prod-eu", Namespace: "payments",
 		Reason: "OOMKilled", Type: "Warning", Object: "pod/api-7d9f",
@@ -311,7 +312,7 @@ func TestDispatcherDeduplicatesWithinTheCooloff(t *testing.T) {
 		Fingerprint: "event/prod/payments/pod/api/OOMKilled",
 	}
 	for range 5 {
-		d.deliver(context.Background(), signal)
+		d.deliverSync(context.Background(), signal)
 	}
 
 	if got.count() != 1 {
@@ -322,7 +323,7 @@ func TestDispatcherDeduplicatesWithinTheCooloff(t *testing.T) {
 	other := signal
 	other.Object = "pod/worker"
 	other.Fingerprint = "event/prod/payments/pod/worker/OOMKilled"
-	d.deliver(context.Background(), other)
+	d.deliverSync(context.Background(), other)
 	if got.count() != 2 {
 		t.Fatalf("a different object should deliver, got %d", got.count())
 	}
@@ -344,7 +345,7 @@ func TestDispatcherSkipsDisabledChannelsAndRules(t *testing.T) {
 		},
 	}
 	d := newTestDispatcher(t, store)
-	d.deliver(context.Background(), Signal{Source: SourceAudit, Verb: "delete"})
+	d.deliverSync(context.Background(), Signal{Source: SourceAudit, Verb: "delete"})
 
 	if got.count() != 0 {
 		t.Fatalf("neither a disabled channel nor a disabled rule should deliver, got %d", got.count())
@@ -497,7 +498,7 @@ func TestWebhookCarriesTheSignalUnreshaped(t *testing.T) {
 	}
 	d := newTestDispatcher(t, store)
 
-	d.deliver(context.Background(), Signal{
+	d.deliverSync(context.Background(), Signal{
 		Source: SourceAudit, At: time.Now().UTC(),
 		ClusterID: 2, Cluster: "prod", Verb: "delete", Username: "dana",
 		Status: 403, Denied: true, Path: "/api/v1/namespaces/prod",
@@ -632,5 +633,110 @@ func TestMaskChannelURL(t *testing.T) {
 		if got := MaskChannelURL(raw); got != want {
 			t.Errorf("MaskChannelURL(%q) = %q, want %q", raw, got, want)
 		}
+	}
+}
+
+// deliverSync is deliver followed by waiting for the channel lanes to finish,
+// so a test can assert on what was delivered.
+func (d *Dispatcher) deliverSync(ctx context.Context, signal Signal) {
+	d.deliver(ctx, signal)
+	d.inFlight.Wait()
+}
+
+// A dead webhook delays only its own channel: a healthy channel matched by the
+// same signal is delivered while the dead one is still timing out (#305).
+func TestDeadChannelDoesNotHoldBackAHealthyOne(t *testing.T) {
+	healthy := &receiver{}
+	healthyServer := httptest.NewServer(healthy.handler())
+	defer healthyServer.Close()
+
+	release := make(chan struct{})
+	slowServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer slowServer.Close()
+	defer close(release)
+
+	store := &fakeAlarmStore{
+		channels: []db.AlarmChannel{
+			{ID: 1, Name: "dead", Kind: db.ChannelWebhook, URL: slowServer.URL, Enabled: true},
+			{ID: 2, Name: "healthy", Kind: db.ChannelWebhook, URL: healthyServer.URL, Enabled: true},
+		},
+		rules: []db.AlarmRule{
+			{ID: 1, Name: "to-dead", ChannelID: 1, Enabled: true, Trigger: db.TriggerClusterEvent, EventReasons: "OOMKilled"},
+			{ID: 2, Name: "to-healthy", ChannelID: 2, Enabled: true, Trigger: db.TriggerClusterEvent, EventReasons: "OOMKilled"},
+		},
+	}
+	d := newTestDispatcher(t, store)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.deliver(ctx, Signal{Source: SourceClusterEvent, Reason: "OOMKilled", Type: "Warning", Object: "pod/a"})
+
+	deadline := time.Now().Add(3 * time.Second)
+	for healthy.count() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the healthy channel waited behind the dead one")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Several alarms to one slow channel all go out, in order, rather than being
+// dropped because the first is still in flight.
+func TestASlowChannelDeliversEveryAlarmInOrder(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(50 * time.Millisecond)
+		var envelope struct {
+			Signal struct {
+				Object string `json:"object"`
+			} `json:"signal"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&envelope)
+		mu.Lock()
+		order = append(order, envelope.Signal.Object)
+		mu.Unlock()
+	}))
+	defer server.Close()
+
+	store := &fakeAlarmStore{
+		channels: []db.AlarmChannel{{ID: 1, Name: "slow", Kind: db.ChannelWebhook, URL: server.URL, Enabled: true}},
+		rules: []db.AlarmRule{{ID: 1, Name: "r", ChannelID: 1, Enabled: true,
+			Trigger: db.TriggerClusterEvent, EventReasons: "OOMKilled"}},
+	}
+	d := newTestDispatcher(t, store)
+	for _, object := range []string{"pod/a", "pod/b", "pod/c"} {
+		d.deliver(context.Background(), Signal{Source: SourceClusterEvent, Reason: "OOMKilled", Type: "Warning", Object: object})
+	}
+	d.inFlight.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(order, ",") != "pod/a,pod/b,pod/c" {
+		t.Fatalf("delivered %v, want all three in order", order)
+	}
+}
+
+// A delivery dropped because its channel's queue is full gives back its
+// cool-off, so the next occurrence of the same signal is not silenced.
+func TestADroppedDeliveryReleasesItsCooloff(t *testing.T) {
+	d := newTestDispatcher(t, &fakeAlarmStore{})
+	rule := db.AlarmRule{ID: 7, CooloffSeconds: 300}
+	signal := Signal{Source: SourceClusterEvent, Object: "pod/a", Reason: "OOMKilled"}
+
+	key, ok := d.claim(rule, signal)
+	if !ok {
+		t.Fatal("first claim refused")
+	}
+	if _, again := d.claim(rule, signal); again {
+		t.Fatal("a claimed signal must be in cool-off")
+	}
+	d.release(key)
+	if _, again := d.claim(rule, signal); !again {
+		t.Fatal("a released claim must let the next occurrence through")
 	}
 }

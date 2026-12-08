@@ -183,13 +183,13 @@ RBAC.
 
 A session recording is a transcript of everything typed into and printed from a
 production shell, including passwords a prompt never echoed if keystroke
-capture is on. Four controls follow:
+capture is turned on. Four controls follow:
 
 - **Encrypted at rest** in chunks, so a truncated, reordered or altered
   recording fails to decrypt rather than replaying short.
-- **Keystrokes are optional** (`KUBEMG_SESSION_RECORDING_INPUT=false`). A pty
-  already echoes what was typed, so dropping input loses only the part a prompt
-  refuses to echo, which is the part worth not storing.
+- **Keystrokes are off by default** (`KUBEMG_SESSION_RECORDING_INPUT=true`
+  turns them on). A pty already echoes what was typed, so input capture adds
+  only the part a prompt refuses to echo, which is the part worth not storing.
 - **Watching a recording is itself audited**, before the bytes go out, with the
   viewer and the session's owner recorded as two identities.
 - **Reaching someone else's recording is its own capability**, separate from
