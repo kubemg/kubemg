@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -515,6 +516,16 @@ func auditMessage(event bastion.Event, denied bool) string {
 		return b.String()
 	case bastion.VerbAgentTokenRotate:
 		fmt.Fprintf(&b, "%s rotated the agent registration token for %s", event.Username, event.Cluster)
+		return b.String()
+	case bastion.VerbAgentTeamGroups:
+		// A DELETE is KubeMG withdrawing a confirmation the cluster showed to be
+		// wrong; nobody did it, so no name is put to it.
+		if event.Method == http.MethodDelete {
+			fmt.Fprintf(&b, "KubeMG withdrew the confirmation of the team group %s for %s: the cluster's API server refused the agent the group",
+				event.Name, event.Cluster)
+			return b.String()
+		}
+		fmt.Fprintf(&b, "%s confirmed the team groups %s for %s", event.Username, event.Name, event.Cluster)
 		return b.String()
 	}
 	if denied {

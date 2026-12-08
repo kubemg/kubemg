@@ -102,6 +102,9 @@ func Migrate(gdb *gorm.DB) error {
 	if err := widenUserAccessUniqueness(gdb); err != nil {
 		return err
 	}
+	if err := backfillGroupK8sNames(gdb); err != nil {
+		return err
+	}
 
 	// AutoMigrate creates the audit indexes it is given and never drops the ones
 	// it no longer is. These are maintained on every proxied call and serve no

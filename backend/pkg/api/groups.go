@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/kubemg/kubemg/backend/pkg/bastion"
 	"github.com/kubemg/kubemg/backend/pkg/db"
 )
 
@@ -17,6 +18,11 @@ type groupResponse struct {
 	Description string `json:"description,omitempty"`
 	MemberIDs   []uint `json:"member_ids"`
 	CreatedAt   string `json:"created_at"`
+	// K8sName is the name clusters know the group by, and TeamGroup the
+	// Kubernetes group it is asserted as on the agent clusters it is granted:
+	// kubemg:g:<k8s_name>. Both are empty only for a group not yet migrated.
+	K8sName   string `json:"k8s_name"`
+	TeamGroup string `json:"team_group"`
 }
 
 func toGroupResponse(g db.GroupSummary) groupResponse {
@@ -30,11 +36,25 @@ func toGroupResponse(g db.GroupSummary) groupResponse {
 		Description: g.Description,
 		MemberIDs:   members,
 		CreatedAt:   g.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		K8sName:     g.K8sName,
+		TeamGroup:   teamGroupFor(g.K8sName),
 	}
 }
 
+// teamGroupFor names the Kubernetes group a group is asserted as, or "" when it
+// has no usable Kubernetes name.
+func teamGroupFor(k8sName string) string {
+	if !db.ValidTeamGroupName(k8sName) {
+		return ""
+	}
+	return bastion.TeamGroupPrefix + k8sName
+}
+
 type createGroupRequest struct {
-	Name        string `json:"name" binding:"required"`
+	Name string `json:"name" binding:"required"`
+	// K8sName is the name clusters know the group by. Left out, it is the slug
+	// of Name. It cannot be changed once the group exists.
+	K8sName     string `json:"k8s_name"`
 	Description string `json:"description"`
 }
 
@@ -70,11 +90,29 @@ func (s *server) createGroup(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
 		return
 	}
+	// The display name is free text. What reaches a cluster is the Kubernetes
+	// name, kubemg:g:<k8s_name>, so that is the one held to the rule that keeps
+	// it inert: no colon to forge another kubemg: segment with, no case for two
+	// teams to differ by alone, nothing the agent's ClusterRole would have to
+	// quote. A group's Kubernetes name is not changed once it exists, because
+	// RoleBindings on the clusters are bound to it.
+	k8sName := strings.TrimSpace(req.K8sName)
+	if k8sName == "" {
+		k8sName = db.TeamGroupSlug(name)
+	}
+	if !db.ValidTeamGroupName(k8sName) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "k8s_name must be at most 63 lowercase letters, digits and '-', starting and " +
+				"ending with a letter or digit, because clusters see the group as kubemg:g:<k8s_name>; " +
+				"the one derived from this name is \"" + k8sName + "\"",
+		})
+		return
+	}
 
-	group := db.Group{Name: name, Description: strings.TrimSpace(req.Description)}
+	group := db.Group{Name: name, K8sName: k8sName, Description: strings.TrimSpace(req.Description)}
 	err := s.store.CreateGroup(c.Request.Context(), &group)
 	if errors.Is(err, db.ErrConflict) {
-		c.JSON(http.StatusConflict, gin.H{"error": "group name already exists"})
+		c.JSON(http.StatusConflict, gin.H{"error": "a group with this name or this Kubernetes name already exists"})
 		return
 	}
 	if err != nil {

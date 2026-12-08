@@ -15,6 +15,7 @@ import type {
   SilenceDuration,
   AccessReviewResult,
   AgentInstall,
+  AgentTeamGroups,
   AgentTokenRotation,
   AlarmChannel,
   AlarmChannelInput,
@@ -681,6 +682,19 @@ export async function fetchAgentInstall(clusterId: number): Promise<AgentInstall
   return data
 }
 
+/** confirmAgentTeamGroups records that the agent package naming these team
+    groups is applied on the cluster, so KubeMG starts asserting them. */
+export async function confirmAgentTeamGroups(
+  clusterId: number,
+  teamGroups: string[],
+): Promise<AgentTeamGroups> {
+  const { data } = await http.post<AgentTeamGroups>(
+    `/clusters/${clusterId}/agent-team-groups/confirm`,
+    { team_groups: teamGroups },
+  )
+  return data
+}
+
 /** rotateAgentToken replaces a cluster's tunnel credential and cuts the attached
     agent off until the returned package is applied. */
 export async function rotateAgentToken(clusterId: number): Promise<AgentTokenRotation> {
@@ -845,8 +859,12 @@ export async function fetchGroups(): Promise<Group[]> {
   return data.groups ?? []
 }
 
-export async function createGroup(name: string, description: string): Promise<Group> {
-  const { data } = await http.post<Group>('/groups', { name, description })
+export async function createGroup(
+  name: string,
+  description: string,
+  k8sName?: string,
+): Promise<Group> {
+  const { data } = await http.post<Group>('/groups', { name, description, k8s_name: k8sName })
   return data
 }
 

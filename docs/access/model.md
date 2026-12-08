@@ -62,13 +62,54 @@ Impersonate-Group: kubemg:users
 
 Groups carry the role, never the namespace list; namespace scope is enforced by the proxy (below).
 
+### Team groups
+
+In agent mode, a caller who reaches a cluster through a kubemg group grant is also asserted as that team: `kubemg:g:<kubernetes-name>`, once for each group that grants them the cluster. The *Kubernetes name* is a name each group has besides its display name (see [Names](#names-a-group-has)); `payments` and `platform` below are Kubernetes names. A caller in `payments` and `platform`, both granted `prod`, carries:
+
+```
+Impersonate-User: kubemg:u:ada
+Impersonate-Group: kubemg:edit
+Impersonate-Group: kubemg:users
+Impersonate-Group: kubemg:g:payments
+Impersonate-Group: kubemg:g:platform
+```
+
+So a cluster operator can give a team something the built-in roles cannot, such as exec into three named pods and nothing else, by binding a Role to the team once per cluster:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: payments-debug
+  namespace: payments
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: kubemg:g:payments
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: payments-debug
+```
+
+Who is in the team is then a kubemg membership change; nothing on the cluster changes when someone joins or leaves. RBAC is additive, so a team group adds to the grant's role and never narrows it.
+
+- **Only where the group has a grant.** A group is asserted on the clusters it is granted, never fleet-wide. A direct user grant or a JIT elevation carries no team group.
+- **A name is an identity.** Role bindings in the cluster are by name, so a group deleted and recreated under the same name, then granted and confirmed again, inherits whatever the old team was bound to. Remove the old bindings when a group is deleted.
+- **Bind teams with RoleBindings, not ClusterRoleBindings.** A team group is asserted on every call a member makes to the cluster, within the *merged* scope of everything that grants them access there, not within the group's own namespaces. If `payments` is granted only in `pay` and the same person also holds a cluster-wide grant from another group, a ClusterRoleBinding to `kubemg:g:payments` applies cluster-wide for that person. A RoleBinding in the namespace the team belongs to cannot be widened this way, so bind a team that way and treat a ClusterRoleBinding to a team as granting every member of that team the permission everywhere they can reach.
+- **Names a group has.** The *display name* is free text, as it always was. The *Kubernetes name* is the only name that reaches a cluster: `kubemg:g:<kubernetes-name>`, the agent's ClusterRole `resourceNames` and the audit rows. It is at most 63 lowercase letters, digits and `-`, starting and ending with a letter or digit, and unique. It defaults to a slug of the display name (`Platform Team` becomes `platform-team`) and can be edited while the group is created. It cannot be changed afterwards, because Role bindings in the clusters are bound to it and a rename would quietly detach them. A group that existed before this change is given the slug of its display name when the server starts; if two groups would get the same slug, or one has nothing to make a slug from, the server refuses to start and says which, so you choose the name that ends up in RBAC.
+- **Only once the agent allows it.** The agent may impersonate only the groups its ClusterRole names (see below), so a group's *first* grant on a cluster means that cluster's agent package must be re-applied. Until an administrator confirms the re-apply on the cluster's **Agent install** sheet, kubemg leaves the group off the call: sending it would make the API server refuse the whole call, base role included. A held-back group is not silent: the audit record lists it under *Team groups withheld* and the identity in the [access review](rbac-visibility.md) shows it as waiting.
+- **Agent mode only.** Direct mode has no agent and binds nothing, so it asserts no team groups.
+
+Deleting a group and creating another with the same name gives the new group every binding on every cluster that named the old one. Delete the bindings with the group, or choose a new name.
+
 ### Why the username is prefixed
 
 Without a prefix, an account named `system:serviceaccount:kube-system:backup-operator` would reach the API server as that ServiceAccount and inherit its bindings, whatever its kubemg grant said. Three things close this together:
 
 - **The prefix.** A kubemg account is always `kubemg:u:<username>` to the cluster.
 - **The username rule.** A new or renamed account may not contain `:` or a control character. A federated sign-in whose username claim breaks the rule is refused by name, not rewritten. Older accounts are left alone and listed in a warning at startup so you can rename them.
-- **The agent's permissions.** The agent may impersonate only the four `kubemg:` groups and no ServiceAccount.
+- **The agent's permissions.** The agent may impersonate only the four `kubemg:` groups, plus `kubemg:g:<kubernetes-name>` for each team granted that cluster (named one by one), and no ServiceAccount.
 
 If you bound a RoleBinding to a kubemg username directly (`kind: User, name: ada`), rebind it to `kubemg:u:ada`. Bindings to the `kubemg:` groups, which is how kubemg's own manifests grant access, are unaffected. kubemg's own fixed identities (`kubemg:alarm-watcher`, `kubemg:event-watcher`, `kubemg:shell-runner`) keep their names.
 

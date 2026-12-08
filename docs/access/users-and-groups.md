@@ -120,6 +120,8 @@ Routes: `GET|POST /api/v1/groups`, `DELETE /api/v1/groups/:id`, `POST /api/v1/gr
 
 A group is a name and a set of members. A cluster grant made against the group is inherited by every current member.
 
+On an agent-mode cluster the group is also a Kubernetes group, `kubemg:g:<kubernetes-name>`, so a cluster operator can bind a Role to the team once ([Team groups](model.md#team-groups)). A group has a free *Name*, which the console shows, and a *Kubernetes name*, which is the only name a cluster sees. The Kubernetes name defaults to a slug of the name (lowercase, runs of other characters become `-`) and can be edited when the group is created: at most 63 lowercase letters, digits and `-`, starting and ending with a letter or digit, and unique. A name that does not qualify is refused with `400`, and a name already in use with `409`; kubemg never adds a suffix to make two names differ, because the name is what ends up in RBAC. Creating `Platform Team` or `SRE` works as before. The Kubernetes name cannot be changed once the group exists. The cluster knows a team only by that name, and a Role is bound to it: if a group is deleted and a new one is later created with the same Kubernetes name, granted on the cluster and confirmed, its members inherit every RoleBinding the old team had on `kubemg:g:<kubernetes-name>`. Remove the bindings in the cluster when you delete a group, or choose a different Kubernetes name for its replacement. Each group in `GET /api/v1/groups` carries `k8s_name` and `team_group`, the name clusters see.
+
 ```json title="POST /api/v1/groups"
 { "name": "platform-devs", "description": "Everyone on the platform team" }
 ```

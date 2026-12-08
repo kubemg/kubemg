@@ -221,6 +221,13 @@ func (p *Proxy) serveUpgradeStream(c *gin.Context, tunnel *Tunnel, event *Event,
 	})
 	if err != nil {
 		status, message := tunnelFailure(err)
+		if group, ok := namedTeamGroup(status, message, event.ImpersonatedGroups); ok {
+			// exec, attach and port-forward are subresources, which can carry a
+			// refusal that is not the API server's, so the confirmation is left
+			// alone: the caller is told what the cluster said and what fixes it.
+			p.failStaleAgent(c, event, staleExplanation(group))
+			return
+		}
 		p.fail(c, event, status, message)
 		return
 	}
