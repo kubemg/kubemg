@@ -304,7 +304,10 @@ func Load() Config {
 			Dir:      env("KUBEMG_SESSION_RECORDING_DIR", "/var/lib/kubemg/recordings"),
 			MaxBytes: int64(envInt("KUBEMG_SESSION_RECORDING_MAX_BYTES", 0)),
 			Key:      env("KUBEMG_SESSION_RECORDING_KEY", ""),
-			Input:    envBool("KUBEMG_SESSION_RECORDING_INPUT", true),
+			// Off unless asked for: a keystroke a prompt refuses to echo (a password,
+			// a pasted token) is the one thing input capture adds, and it is the
+			// one thing not worth storing (#390).
+			Input: envBool("KUBEMG_SESSION_RECORDING_INPUT", false),
 		},
 		TLS: TLS{
 			Enabled:  envBool("KUBEMG_TLS_ENABLED", false),

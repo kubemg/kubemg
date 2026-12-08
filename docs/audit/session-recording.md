@@ -26,7 +26,7 @@ Recording is a copy of the session, not a second session. It cannot refuse or sl
 |---|---|---|
 | `KUBEMG_SESSION_RECORDING_DIR` | `/var/lib/kubemg/recordings` | Where `.cast.gz` files land, as `{dir}/cluster-{id}/{YYYY-MM-DD}/{session-id}.cast.gz` |
 | `KUBEMG_SESSION_RECORDING_MAX_BYTES` | 32 MiB | Cap on one recording |
-| `KUBEMG_SESSION_RECORDING_INPUT` | `true` | Whether keystrokes are recorded |
+| `KUBEMG_SESSION_RECORDING_INPUT` | `false` | Whether keystrokes are recorded |
 | `KUBEMG_SESSION_RECORDING_KEY` | unset | 32-byte key that encrypts recordings at rest |
 
 **Mount the directory.** Without a volume, every recording vanishes on the next rollout. The directory is created `0700` and files `0600`. That only protects against other processes on the host. A volume snapshot, a backup or root on the node can still read an unencrypted recording, so set a key.
@@ -35,7 +35,14 @@ Past the size cap, a visible `[kubemg] recording truncated` frame is written and
 
 ## Keystroke capture
 
-Turn input **off** (`KUBEMG_SESSION_RECORDING_INPUT=false`) where operators type credentials into interactive tools. Most typed input is echoed in the output anyway. What you lose is exactly what a prompt does not echo, such as `mysql -p`, `vault login` or a pasted token. Each recording is stamped with whether input was captured, so an empty keystroke view is distinguishable from "nothing was typed".
+Keystrokes are **not recorded by default**. Most typed input is echoed in the output anyway, so the replay already shows the commands that were run. What input capture adds is exactly what a prompt does not echo, such as the password typed at `mysql -p` or `vault login`, or a pasted token.
+
+!!! warning "Input capture stores secrets"
+    With `KUBEMG_SESSION_RECORDING_INPUT=true`, every password and token typed or pasted at a prompt is kept in the recording for the whole retention window. Anyone allowed to watch the recording can read it there, and encryption at rest does not change that. Turn it on only where keystroke forensics outweigh that risk, keep the retention window short, and limit who can view others' recordings.
+
+Each recording is stamped with whether input was captured, so an empty keystroke view is distinguishable from "nothing was typed". Recordings made before the setting changed keep the stamp they were written with.
+
+Before 0.17.4 input capture was on by default. An install that set the variable explicitly keeps its value.
 
 ## Encryption at rest
 

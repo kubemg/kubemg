@@ -27,9 +27,9 @@ amd64+arm64 index.
 internet access (the pull runs in a container):
 
 ```bash
-make save-images                          # kubemg-images-0.17.3-linux-amd64.tar
+make save-images                          # kubemg-images-0.17.4-linux-amd64.tar
 make save-images SAVE_PLATFORM=linux/arm64
-make save-images KUBEMG_VERSION=0.17.3 AGENT_VERSION=0.17.3 SHELL_VERSION=0.17.3
+make save-images KUBEMG_VERSION=0.17.4 AGENT_VERSION=0.17.4 SHELL_VERSION=0.17.4
 ```
 
 That writes one tarball with all five images at the pinned (or named)
@@ -37,12 +37,12 @@ versions, for **one** platform: the one you name, not the machine's. Carry it
 across, load it and push it to your registry:
 
 ```bash
-docker load -i kubemg-images-0.17.3-linux-amd64.tar
+docker load -i kubemg-images-0.17.4-linux-amd64.tar
 mirror=registry.internal
 for pair in \
-  ghcr.io/kubemg/kubemg:0.17.3=kubemg/kubemg:0.17.3 \
-  ghcr.io/kubemg/kubemg-agent:0.17.3=kubemg/kubemg-agent:0.17.3 \
-  ghcr.io/kubemg/kubemg-shell:0.17.3=kubemg/kubemg-shell:0.17.3 \
+  ghcr.io/kubemg/kubemg:0.17.4=kubemg/kubemg:0.17.4 \
+  ghcr.io/kubemg/kubemg-agent:0.17.4=kubemg/kubemg-agent:0.17.4 \
+  ghcr.io/kubemg/kubemg-shell:0.17.4=kubemg/kubemg-shell:0.17.4 \
   busybox:1.36=library/busybox:1.36 \
   postgres:16-alpine=library/postgres:16-alpine; do
   docker tag "${pair%%=*}" "$mirror/${pair#*=}" && docker push "$mirror/${pair#*=}"
@@ -93,4 +93,4 @@ Nothing extra to carry across. The management-plane image holds the `kubemg` com
 ## The chart itself
 
 Carry the chart across with `helm pull oci://ghcr.io/kubemg/charts/kubemg
---version 0.17.3` and install from the `.tgz`.
+--version 0.17.4` and install from the `.tgz`.

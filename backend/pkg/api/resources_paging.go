@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/kubemg/kubemg/backend/pkg/bastion"
 	"github.com/kubemg/kubemg/backend/pkg/db"
 )
 
@@ -59,6 +60,15 @@ const (
 	// namespaces. A console list nobody scrolls to the end of does not justify
 	// pulling an unbounded number of objects through the tunnel.
 	maxListItems = 2000
+
+	// smallPageSize opens a read of Secrets or ConfigMaps. Either can hold up to
+	// about 1 MiB of data, so 250 of them can be far past the ceiling where 250
+	// pods are not (#401).
+	smallPageSize = 50
+
+	// helmPageSize opens a read of Helm release records: Secrets that each carry
+	// a whole gzipped chart and manifest, often hundreds of KB.
+	helmPageSize = 10
 
 	// countPageSize is what a count read asks for. It cannot be zero: the API
 	// server only reports remainingItemCount on a response it actually
@@ -150,8 +160,19 @@ func listResponse(c *gin.Context, payload gin.H) {
  * one resuming after a caller has already inspected the opening page — which is
  * what the optional-resource and degrading reads below do to settle a 404 or a
  * 403 before paging.
+ *
+ * A page refused **for its size** (pageTooLarge) is asked again with half the
+ * limit, and the smaller size is kept for the pages after it. The API server
+ * honours any limit with the same continue token, and nothing was read from a
+ * refused page, so nothing is lost or repeated. Only a single object too large
+ * to carry ends the read, and it says so.
  */
 func walkListPages[T any](fetch listPageFetcher, cont string, out *[]T) (pageWalk, bool) {
+	return walkListPagesFrom(fetch, cont, listPageSize, out)
+}
+
+// walkListPagesFrom is walkListPages opening at pageSize objects a page.
+func walkListPagesFrom[T any](fetch listPageFetcher, cont string, pageSize int, out *[]T) (pageWalk, bool) {
 	first := cont == ""
 	for {
 		remaining := maxListItems - len(*out)
@@ -159,7 +180,7 @@ func walkListPages[T any](fetch listPageFetcher, cont string, out *[]T) (pageWal
 			return pageWalk{truncated: true}, true
 		}
 
-		limit := listPageSize
+		limit := pageSize
 		if remaining < limit {
 			limit = remaining
 		}
@@ -167,6 +188,13 @@ func walkListPages[T any](fetch listPageFetcher, cont string, out *[]T) (pageWal
 		status, body, ok := fetch(limit, cont)
 		if !ok {
 			return pageWalk{}, false
+		}
+		if status == pageTooLarge {
+			if limit <= 1 {
+				return pageWalk{tooLarge: true}, true
+			}
+			pageSize = limit / 2
+			continue
 		}
 		if status == http.StatusGone && !first {
 			return pageWalk{truncated: true}, true
@@ -190,8 +218,18 @@ func walkListPages[T any](fetch listPageFetcher, cont string, out *[]T) (pageWal
 }
 
 // listPageFetcher fetches one page of a list. `ok=false` means the fetch already
-// answered the HTTP request and the caller must simply return.
+// answered the HTTP request and the caller must simply return. A page refused
+// for its size comes back as status pageTooLarge, with the request unanswered.
 type listPageFetcher func(limit int, cont string) (status int, body []byte, ok bool)
+
+// pageTooLarge is the status a fetcher reports for a page the tunnel refused
+// for its size. It is not an HTTP status, so it cannot be mistaken for one the
+// cluster sent.
+const pageTooLarge = -1
+
+// tooLargeMessage is the answer when even one object is too big to carry.
+const tooLargeMessage = "even one object of this list is larger than the agent can carry (8 MiB), " +
+	"so the list cannot be read through the tunnel"
 
 // pageWalk is what a completed walk has to report back to the HTTP layer: the
 // cluster's own refusal if it gave one, an unreadable body if it gave that, and
@@ -199,6 +237,7 @@ type listPageFetcher func(limit int, cont string) (status int, body []byte, ok b
 type pageWalk struct {
 	truncated  bool
 	unreadable bool
+	tooLarge   bool
 	status     int
 	body       []byte
 }
@@ -219,6 +258,9 @@ func (w pageWalk) render(c *gin.Context) bool {
 	case w.unreadable:
 		c.JSON(http.StatusBadGateway, gin.H{"error": "the cluster returned an unreadable response"})
 		return false
+	case w.tooLarge:
+		c.JSON(http.StatusBadGateway, gin.H{"error": tooLargeMessage})
+		return false
 	}
 	return true
 }
@@ -228,12 +270,32 @@ func pageFetcher(s *server, c *gin.Context, user *db.User, cluster *db.Cluster,
 	grant db.UserClusterAccess, path string,
 ) listPageFetcher {
 	return func(limit int, cont string) (int, []byte, bool) {
-		resp, ok := s.callResource(c, user, cluster, grant, pagedPath(path, limit, cont))
-		if !ok {
+		resp, err := s.proxy.Call(c.Request.Context(), user, cluster, grant,
+			http.MethodGet, pagedPath(path, limit, cont), nil, nil)
+		if err != nil {
+			if bastion.IsResponseTooLarge(err) {
+				return pageTooLarge, nil, true
+			}
+			writeCallError(c, err, "could not read from the cluster")
 			return 0, nil, false
 		}
 		return resp.Status, resp.Body, true
 	}
+}
+
+// pageSizeFor is the page a list read opens with. Most kinds are small enough
+// for listPageSize; Secrets and ConfigMaps can each be a megabyte, and a Helm
+// release record usually is. A wrong guess costs a halving, never the read.
+func pageSizeFor(path string) int {
+	resource, query, _ := strings.Cut(path, "?")
+	switch {
+	case strings.HasSuffix(resource, "/secrets") &&
+		strings.Contains(query, url.QueryEscape(helmOwnerSelector)):
+		return helmPageSize
+	case strings.HasSuffix(resource, "/secrets"), strings.HasSuffix(resource, "/configmaps"):
+		return smallPageSize
+	}
+	return listPageSize
 }
 
 /*
@@ -247,7 +309,7 @@ func pageFetcher(s *server, c *gin.Context, user *db.User, cluster *db.Cluster,
 func fetchList[T any](s *server, c *gin.Context, user *db.User, cluster *db.Cluster,
 	grant db.UserClusterAccess, path string, out *[]T,
 ) bool {
-	walk, ok := walkListPages(pageFetcher(s, c, user, cluster, grant, path), "", out)
+	walk, ok := walkListPagesFrom(pageFetcher(s, c, user, cluster, grant, path), "", pageSizeFor(path), out)
 	if !ok {
 		return false
 	}

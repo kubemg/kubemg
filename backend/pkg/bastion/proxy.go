@@ -560,13 +560,18 @@ func (p *Proxy) CallWithHeader(
 	if resp.Error != "" {
 		record(http.StatusBadGateway, errors.New(resp.Error))
 		return nil, &CallError{
-			Status:  http.StatusBadGateway,
-			Message: "the in-cluster agent could not reach the API server: " + resp.Error,
+			Status:   http.StatusBadGateway,
+			Message:  "the in-cluster agent could not reach the API server: " + resp.Error,
+			TooLarge: responseTooLarge(resp.Error),
 		}
 	}
 	if err := decodeBody(resp, maxDecodedBody); err != nil {
 		record(http.StatusBadGateway, err)
-		return nil, &CallError{Status: http.StatusBadGateway, Message: err.Error()}
+		return nil, &CallError{
+			Status:   http.StatusBadGateway,
+			Message:  err.Error(),
+			TooLarge: errors.Is(err, errDecodedTooLarge),
+		}
 	}
 
 	// The diff is attached only once the round trip is known to have
@@ -732,9 +737,32 @@ type CallError struct {
 	// RetryAfter is set on a call refused by the rate limit: whole seconds
 	// before the caller's budget would take it.
 	RetryAfter int
+	// TooLarge marks an answer refused for its size somewhere on the way: by
+	// the agent's read ceiling, by the joined-parts ceiling here, or by
+	// maxDecodedBody once ungzipped. Nothing was wrong with the request, so a
+	// list read can ask again for fewer objects (see the console's paging).
+	TooLarge bool
 }
 
 func (e *CallError) Error() string { return e.Message }
+
+// IsResponseTooLarge reports whether err is a Call refused only because the
+// answer was too big to carry.
+func IsResponseTooLarge(err error) bool {
+	var callErr *CallError
+	return errors.As(err, &callErr) && callErr.TooLarge
+}
+
+// agentResponseTooLarge is the agent's own refusal of an API-server answer past
+// its read ceiling (kube.ErrResponseTooLarge in the agent module). It arrives as
+// a response error string, so it is matched as one.
+const agentResponseTooLarge = "response from the API server is too large to tunnel"
+
+// responseTooLarge reports whether an agent-delivered error is one of the two
+// size refusals: the agent's, or this side's joined-parts ceiling.
+func responseTooLarge(agentErr string) bool {
+	return agentErr == agentResponseTooLarge || agentErr == errResponseTooLarge.Error()
+}
 
 // resolve identifies the caller and the cluster, and loads the grant that
 // governs the call. It writes the error response itself when it refuses.

@@ -509,28 +509,33 @@ func (s *server) callResourceWith(c *gin.Context, user *db.User, cluster *db.Clu
 	}
 	resp, err := s.proxy.Call(c.Request.Context(), user, cluster, grant, method, path, body, diff)
 	if err != nil {
-		var callErr *bastion.CallError
-		if errors.As(err, &callErr) {
-			// A guardrail refusal carries the policy that fired, which the
-			// streaming path has always surfaced (bastion.failGuardrail) and this
-			// path did not — a client meeting a bare 403 here could not tell "the
-			// cluster's RBAC said no" from "KubeMG's own guardrail said no", and the
-			// manifest editor's confirmation step needs the second one to explain
-			// itself next to the field that triggered it. The plain "error" field is
-			// left untouched so nothing that already reads it breaks.
-			body := gin.H{"error": callErr.Message}
-			if callErr.Policy != "" {
-				body[guardrailBlockedField] = true
-				body["policy"] = callErr.Policy
-				body["scope"] = callErr.Scope
-			}
-			c.JSON(callErr.Status, body)
-			return nil, false
-		}
-		c.JSON(http.StatusBadGateway, gin.H{"error": fallback})
+		writeCallError(c, err, fallback)
 		return nil, false
 	}
 	return resp, true
+}
+
+// writeCallError answers the HTTP request with why a proxied call failed.
+func writeCallError(c *gin.Context, err error, fallback string) {
+	var callErr *bastion.CallError
+	if errors.As(err, &callErr) {
+		// A guardrail refusal carries the policy that fired, which the
+		// streaming path has always surfaced (bastion.failGuardrail) and this
+		// path did not — a client meeting a bare 403 here could not tell "the
+		// cluster's RBAC said no" from "KubeMG's own guardrail said no", and the
+		// manifest editor's confirmation step needs the second one to explain
+		// itself next to the field that triggered it. The plain "error" field is
+		// left untouched so nothing that already reads it breaks.
+		body := gin.H{"error": callErr.Message}
+		if callErr.Policy != "" {
+			body[guardrailBlockedField] = true
+			body["policy"] = callErr.Policy
+			body["scope"] = callErr.Scope
+		}
+		c.JSON(callErr.Status, body)
+		return
+	}
+	c.JSON(http.StatusBadGateway, gin.H{"error": fallback})
 }
 
 // beforeObjectForDiff reads the object as it stood immediately before a
