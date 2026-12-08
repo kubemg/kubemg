@@ -46,7 +46,9 @@ const MaxResponseBody = 8 << 20
 // arrives while somebody is waiting for it.
 const RequestTimeout = 55 * time.Second
 
-// ErrResponseTooLarge is a response past MaxResponseBody.
+// ErrResponseTooLarge is a response past MaxResponseBody. The server matches its
+// text (bastion agentResponseTooLarge) to let a console list ask for a smaller
+// page, so the wording is part of the wire contract: change both or neither.
 var ErrResponseTooLarge = errors.New("response from the API server is too large to tunnel")
 
 // Client talks to the local Kubernetes API server as the agent's own service

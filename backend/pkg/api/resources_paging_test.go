@@ -294,3 +294,85 @@ func decodeMap(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 	}
 	return body
 }
+
+// A page the tunnel refuses for its size is asked again at half the limit, the
+// smaller size is kept for the pages after it, and the continue token of the
+// refused attempt is reused, since nothing was read from it (#401).
+func TestWalkListPagesHalvesAPageRefusedForItsSize(t *testing.T) {
+	type ask struct {
+		limit int
+		cont  string
+	}
+	var asked []ask
+	var out []namedItem
+	walk, ok := walkListPagesFrom(func(limit int, cont string) (int, []byte, bool) {
+		asked = append(asked, ask{limit, cont})
+		if limit > 12 {
+			return pageTooLarge, nil, true
+		}
+		if cont == "" {
+			return http.StatusOK, pageBody(t, limit, "token-1"), true
+		}
+		return http.StatusOK, pageBody(t, 3, ""), true
+	}, "", smallPageSize, &out)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	if !ok || !walk.render(c) {
+		t.Fatalf("walk failed: %+v", walk)
+	}
+	want := []ask{{50, ""}, {25, ""}, {12, ""}, {12, "token-1"}}
+	if len(asked) != len(want) {
+		t.Fatalf("asked %v, want %v", asked, want)
+	}
+	for i := range want {
+		if asked[i] != want[i] {
+			t.Fatalf("ask %d = %+v, want %+v (all: %v)", i, asked[i], want[i], asked)
+		}
+	}
+	if len(out) != 15 {
+		t.Fatalf("collected %d items, want 15", len(out))
+	}
+}
+
+// One object that cannot be carried ends the read with a message rather than
+// looping, and nothing half-read is presented as the list.
+func TestWalkListPagesStopsWhenOneObjectIsTooLarge(t *testing.T) {
+	calls := 0
+	var out []namedItem
+	walk, ok := walkListPagesFrom(func(limit int, cont string) (int, []byte, bool) {
+		calls++
+		if calls > 20 {
+			t.Fatal("the walk kept asking after a page of one was refused")
+		}
+		return pageTooLarge, nil, true
+	}, "", 8, &out)
+	if !ok {
+		t.Fatal("walk reported the request already answered")
+	}
+	if !walk.tooLarge || calls != 4 { // 8, 4, 2, 1
+		t.Fatalf("walk = %+v after %d calls, want tooLarge after 4", walk, calls)
+	}
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	if walk.render(c) || rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "8 MiB") {
+		t.Fatalf("render = %d %s, want a 502 naming the ceiling", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPageSizeFor(t *testing.T) {
+	cases := map[string]int{
+		"/api/v1/pods": listPageSize,
+		"/api/v1/namespaces/team-a/pods?labelSelector=x": listPageSize,
+		"/api/v1/secrets":                           smallPageSize,
+		"/api/v1/namespaces/team-a/configmaps":      smallPageSize,
+		helmSecretsPath("", ""):                     helmPageSize,
+		helmSecretsPath("team-a", "web"):            helmPageSize,
+		"/apis/example.com/v1/namespaces/a/widgets": listPageSize,
+	}
+	for path, want := range cases {
+		if got := pageSizeFor(path); got != want {
+			t.Errorf("pageSizeFor(%q) = %d, want %d", path, got, want)
+		}
+	}
+}

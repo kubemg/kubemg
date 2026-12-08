@@ -27,6 +27,19 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+// Keystroke capture stores what a prompt refused to echo, so it is opt-in
+// (#390): unset means output only, and only an explicit true turns it on.
+func TestSessionRecordingInputIsOptIn(t *testing.T) {
+	t.Setenv("KUBEMG_SESSION_RECORDING_INPUT", "")
+	if Load().SessionRecording.Input {
+		t.Fatal("keystroke capture must be off when KUBEMG_SESSION_RECORDING_INPUT is unset")
+	}
+	t.Setenv("KUBEMG_SESSION_RECORDING_INPUT", "true")
+	if !Load().SessionRecording.Input {
+		t.Fatal("KUBEMG_SESSION_RECORDING_INPUT=true must turn keystroke capture on")
+	}
+}
+
 func TestLoadReadsEnvironment(t *testing.T) {
 	t.Setenv("DB_HOST", "postgres")
 	t.Setenv("DB_PORT", "6543")
