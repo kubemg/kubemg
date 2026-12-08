@@ -114,9 +114,24 @@ The agent holds almost nothing itself: its only privilege is to *impersonate*. W
 | `KUBEMG_INSECURE_SKIP_VERIFY` | `false` | Skip **API server** certificate verification; development only |
 | `KUBEMG_BASTION_CA` | *(empty)* | PEM chain to trust for kubemg's own TLS; the manifest sets it when kubemg is self-signed or on an internal CA |
 | `KUBEMG_BASTION_INSECURE_SKIP_VERIFY` | `false` | Skip **kubemg** certificate verification; development only, logs a warning |
+| `KUBEMG_MAX_RESPONSE_BYTES` | *(unset: the server's ceiling)* | The agent's own cap on one API-server response, in bytes, from 8 MiB to 64 MiB. It can only **lower** what the server announces; it does not raise anything. Boot-time only. See [Large responses](#large-responses). A value outside the range stops the agent from starting |
 | `KUBEMG_MEMORY_LIMIT_BYTES` | *(from `limits.memory`)* | The container's memory limit; the agent keeps its heap under 80% of it. The manifest fills it from the container's own limit, so raising the limit is the only change needed. A `GOMEMLIMIT` you set yourself wins |
 
 `KUBEMG_KUBERNETES_URL`, `KUBEMG_LISTEN_ADDR` and `KUBEMG_INSECURE_SKIP_VERIFY` are also flags (`--kubernetes-url`, `--listen`, `--insecure-skip-verify`); a flag wins. To send the agent through a proxy, add the standard `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables to the Deployment's `env`.
+
+## Large responses
+
+The agent refuses to relay one response from the API server that is larger than 8 MiB, and the caller reads *response from the API server is too large to tunnel*. This is the `kubectl` and `helm` path: a client that asks for everything in one request does. `helm list` reads every release Secret in the namespace, and each is a whole chart, so a few revisions of a big chart pass 8 MiB. The console is not affected by this setting: it asks for its lists a page at a time, and a page the cluster answers with more than 8 MiB is asked for again at half the size.
+
+Raise the ceiling on the **server**, once:
+
+- Set [`KUBEMG_TUNNEL_MAX_RESPONSE_BYTES`](../install/environment.md) to the most one response may be, from 16 MiB to 64 MiB, for example `33554432` for 32 MiB (Helm: `agent.tunnelMaxResponseBytes`, in whole bytes). The server announces it to each agent when the agent connects, and the agent follows it, so nothing is set on the clusters and a GitOps-managed agent has no value to drift. An agent that restarted or reconnected has it at once; the ceiling is read when the server starts.
+
+`KUBEMG_MAX_RESPONSE_BYTES` on an agent is the opposite control: that agent's own cap, which lowers the ceiling for that cluster and never raises it. Leave it unset unless one cluster should send less than the rest.
+
+What it costs. The agent sends a large body in slices, so it does not hold the whole response, but a bigger ceiling lets one call keep the tunnel busy for longer. The **server** joins the slices in memory before it answers, so one response of 32 MiB holds 32 MiB. The most one tunnel may hold across responses in flight is 128 MiB whatever the ceiling, so at the highest ceiling that is two responses, and the others fail with an error instead of the server running out of memory. Give the server memory for a few such responses when you raise it. A body past the ceiling is still refused whole: half a list is never presented as all of one.
+
+An older agent ignores the announcement and keeps its cap of 8 MiB. An older server announces nothing, so a newer agent stays at 8 MiB too.
 
 ## Upgrading the agent image
 

@@ -225,6 +225,8 @@ func (h *harness) token(user *db.User) string {
 type fakeAgent struct {
 	conn    *websocket.Conn
 	writeMu sync.Mutex
+	// welcome is what the bastion answered the handshake with.
+	welcome Welcome
 
 	// seen captures the requests the bastion pushed down the tunnel, so a test
 	// can assert on the impersonation headers the agent would have replayed.
@@ -284,6 +286,9 @@ func (h *harness) dialStreamingAgent(
 	}
 	if welcome.Type != MessageWelcome {
 		h.t.Fatalf("expected a welcome frame, got %q", welcome.Type)
+	}
+	if welcome.Welcome != nil {
+		agent.welcome = *welcome.Welcome
 	}
 
 	go agent.serve(respond)

@@ -121,6 +121,13 @@ spec:
             - name: KUBEMG_AGENT_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.agent.tunnelMaxResponseBytes }}
+            {{- if and (kindIs "string" .) (not (regexMatch "^[0-9]+$" .)) }}
+            {{- fail "agent.tunnelMaxResponseBytes must be a whole number of bytes, such as 33554432; a unit such as 32Mi is not read" }}
+            {{- end }}
+            - name: KUBEMG_TUNNEL_MAX_RESPONSE_BYTES
+              value: {{ . | int64 | toString | quote }}
+            {{- end }}
             {{- if .Values.agent.endpoint.enabled }}
             - name: KUBEMG_AGENT_LISTEN_ADDR
               value: {{ printf ":%v" .Values.agent.endpoint.port | quote }}

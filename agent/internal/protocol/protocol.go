@@ -129,6 +129,11 @@ type Welcome struct {
 	HeartbeatSeconds int    `json:"heartbeat_seconds"`
 	// Capabilities is the subset of the hello's that the bastion accepts.
 	Capabilities []string `json:"capabilities,omitempty"`
+	// MaxResponseBytes is the most one response may be once the bastion has
+	// joined its parts, when its operator set one. The agent sends no more than
+	// the lower of this and its own cap. Zero, which is also what a bastion that
+	// predates it sends, means the 8 MiB every agent has always used.
+	MaxResponseBytes int `json:"max_response_bytes,omitempty"`
 }
 
 // Request is one HTTP call to replay against the in-cluster API server. Path

@@ -285,3 +285,93 @@ func TestTheWriterStopsWhenTheTunnelCloses(t *testing.T) {
 		t.Fatalf("a closed tunnel produced a frame: %q", payload)
 	}
 }
+
+// The ceiling is read from its setting, within what the agent will ever send.
+func TestParseTunnelResponseLimit(t *testing.T) {
+	for raw, want := range map[string]int{
+		"":           0, // unset: the default ceiling, and nothing announced
+		"  ":         0,
+		"16777216":   16 << 20,
+		" 67108864 ": 64 << 20,
+	} {
+		got, err := ParseTunnelResponseLimit(raw)
+		if err != nil || got != want {
+			t.Errorf("ParseTunnelResponseLimit(%q) = %d, %v; want %d", raw, got, err, want)
+		}
+	}
+
+	// Below the default an agent at its own default would be refused, above 64 MiB
+	// no agent sends that much, and a typo is never a fallback.
+	for _, raw := range []string{"8388608", "16777215", "67108865", "268435456", "64MiB", "32Mi", "-1", "0", "1.5", "abc"} {
+		if _, err := ParseTunnelResponseLimit(raw); err == nil {
+			t.Errorf("ParseTunnelResponseLimit(%q) was accepted", raw)
+		}
+	}
+}
+
+// Raising the ceiling lets one response grow and never the memory one tunnel may
+// hold: the assembly budget is a fixed number, which at the highest ceiling is
+// two responses.
+func TestTheAssemblyBudgetDoesNotFollowTheCeiling(t *testing.T) {
+	for _, limit := range []int{maxResponseBody, 32 << 20, MaxTunnelResponseLimit} {
+		tunnel := newTunnelLimited(nil, 1, "c", Hello{}, limit)
+		if tunnel.bodyLimit != limit || tunnel.budget != assemblyBudget {
+			t.Errorf("limit %d: bodyLimit=%d budget=%d, want %d and the fixed %d", limit, tunnel.bodyLimit, tunnel.budget, limit, assemblyBudget)
+		}
+	}
+	if assemblyBudget < 2*MaxTunnelResponseLimit {
+		t.Errorf("the budget %d must hold two responses at the highest ceiling %d", assemblyBudget, MaxTunnelResponseLimit)
+	}
+}
+
+// The refusal names the setting that raises the ceiling and its bound.
+func TestTheServersRefusalNamesTheSetting(t *testing.T) {
+	message := errResponseTooLarge.Error()
+	for _, want := range []string{"KUBEMG_TUNNEL_MAX_RESPONSE_BYTES", "64 MiB"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("the refusal does not say %s: %q", want, message)
+		}
+	}
+}
+
+// A ceiling the operator set is announced to the agent in the welcome, so the
+// agent follows it without a setting of its own; one left unset announces
+// nothing, which is the default every agent already assumes.
+func TestTheWelcomeAnnouncesTheCeilingOnlyWhenSet(t *testing.T) {
+	h := newHarness(t)
+	h.addCluster(1, "prod-eu", "kmg_valid")
+	agent, err := h.dialAgent("kmg_valid", func(Request) Response { return Response{Status: http.StatusOK} })
+	if err != nil {
+		t.Fatalf("dial agent: %v", err)
+	}
+	if agent.welcome.MaxResponseBytes != 0 {
+		t.Fatalf("an unset ceiling announced %d", agent.welcome.MaxResponseBytes)
+	}
+
+	h = newHarness(t)
+	h.gateway.responseLimit = 32 << 20
+	h.addCluster(1, "prod-eu", "kmg_valid")
+	agent, err = h.dialAgent("kmg_valid", func(Request) Response { return Response{Status: http.StatusOK} })
+	if err != nil {
+		t.Fatalf("dial agent: %v", err)
+	}
+	if agent.welcome.MaxResponseBytes != 32<<20 {
+		t.Fatalf("announced %d, want 32 MiB", agent.welcome.MaxResponseBytes)
+	}
+}
+
+// A response over the default and under a raised ceiling is joined whole.
+func TestARaisedCeilingJoinsALargerResponse(t *testing.T) {
+	tunnel := assemblingTunnel(32<<20, assemblyBudget, "1-1")
+	chunk := make([]byte, 1<<20)
+	for i := 0; i < 20; i++ {
+		tunnel.addPart("1-1", chunk)
+	}
+	resp := &Response{Status: http.StatusOK, Body: []byte("tail")}
+	if _, ok := tunnel.complete("1-1", resp); !ok {
+		t.Fatal("a pending call was not found")
+	}
+	if resp.Error != "" || len(resp.Body) != 20<<20+4 {
+		t.Fatalf("a 20 MiB body must be joined under a 32 MiB ceiling, got error %q and %d bytes", resp.Error, len(resp.Body))
+	}
+}

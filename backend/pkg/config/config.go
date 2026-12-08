@@ -117,6 +117,11 @@ type Config struct {
 	// browser shell images are pulled with, for a mirror that requires
 	// authentication. Empty names none. `KUBEMG_AGENT_IMAGE_PULL_SECRET`.
 	AgentImagePullSecret string
+	// TunnelMaxResponseBytes is the raw `KUBEMG_TUNNEL_MAX_RESPONSE_BYTES`: the
+	// most one agent response may be once joined, for agents whose own cap was
+	// raised. Empty is the default, 16 MiB. It is parsed, and refused if it is out
+	// of range, where the server starts, so a typo is not a silent default.
+	TunnelMaxResponseBytes string
 	// Shell is the browser shell: a pod KubeMG runs on a target cluster with a
 	// terminal attached to it.
 	Shell Shell
@@ -290,6 +295,8 @@ func Load() Config {
 		AgentImage:           env("KUBEMG_AGENT_IMAGE", agentpkg.DefaultImage),
 		AgentNamespace:       env("KUBEMG_AGENT_NAMESPACE", agentpkg.DefaultNamespace),
 		AgentImagePullSecret: env("KUBEMG_AGENT_IMAGE_PULL_SECRET", ""),
+
+		TunnelMaxResponseBytes: env("KUBEMG_TUNNEL_MAX_RESPONSE_BYTES", ""),
 		Shell: Shell{
 			Enabled: envBool("KUBEMG_SHELL_ENABLED", true),
 			Image:   env("KUBEMG_SHELL_IMAGE", shell.DefaultImage),

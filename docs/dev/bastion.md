@@ -70,7 +70,13 @@ never finished is not held for the life of the tunnel. A body past
 parts across **all** pending calls share one `assemblyBudget` (128 MB: the
 agent's 16 concurrent calls at its 8 MB cap), so an agent holding a leaked
 token cannot part-fill every request in flight; the part that would cross it
-fails its own call, never the tunnel.
+fails its own call, never the tunnel. `maxResponseBody` is 16 MB unless the
+operator sets `KUBEMG_TUNNEL_MAX_RESPONSE_BYTES` (16 to 64 MiB), and the budget
+stays 128 MB whatever it is: a raised ceiling lets one response grow, never the
+memory one tunnel may hold. A ceiling that was set is announced in
+`welcome.max_response_bytes`, and the agent sends no more than the lower of it
+and its own `KUBEMG_MAX_RESPONSE_BYTES`; an agent or server that predates the
+field keeps 8 MB.
 
 **The console's reads cross the tunnel compressed.** `Proxy.Call` sends
 `Accept-Encoding: gzip`, so the agent's HTTP client passes the API server's

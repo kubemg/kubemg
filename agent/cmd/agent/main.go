@@ -56,7 +56,14 @@ func run(logger *slog.Logger, listen, apiURL string, insecure bool) error {
 		logger.Warn("cluster API certificate verification is disabled; " +
 			"the connection to the Kubernetes API server can be intercepted")
 	}
-	client, err := kube.New(kube.Options{APIURL: apiURL, InsecureSkipVerify: insecure})
+	responseLimit, err := kube.ParseResponseLimit(os.Getenv("KUBEMG_MAX_RESPONSE_BYTES"))
+	if err != nil {
+		return err
+	}
+	if responseLimit != kube.MaxResponseLimit {
+		logger.Info("response cap lowered by this agent's own setting", slog.Int("limit_bytes", responseLimit))
+	}
+	client, err := kube.New(kube.Options{APIURL: apiURL, InsecureSkipVerify: insecure, MaxResponseBody: responseLimit})
 	if err != nil {
 		return err
 	}

@@ -52,6 +52,10 @@ func main() {
 	if err := config.ParseAgentURL(cfg.AgentURL); err != nil {
 		log.Fatalf("refusing to start: %v", err)
 	}
+	tunnelLimit, err := bastion.ParseTunnelResponseLimit(cfg.TunnelMaxResponseBytes)
+	if err != nil {
+		log.Fatalf("refusing to start: %v", err)
+	}
 	// The metrics listener binds long before the API does, so a metrics address
 	// that collides with the API's wins the port, and the API dies afterwards
 	// with "address already in use" — an error that names neither variable.
@@ -153,7 +157,7 @@ func main() {
 	// The bastion and the proxy share one connection pool: the tunnel listener
 	// fills it, the proxy draws from it, and the API reads it to report which
 	// clusters have an agent attached.
-	gateway := bastion.NewServer(bastion.ServerOptions{Store: store, Logger: logger})
+	gateway := bastion.NewServer(bastion.ServerOptions{Store: store, Logger: logger, MaxResponseBytes: tunnelLimit})
 
 	// Which verbs reach the audit table and whether shells are recorded are
 	// runtime settings, and both are read on the gateway's hot path. The policy is

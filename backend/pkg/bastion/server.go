@@ -74,9 +74,20 @@ type Server struct {
 	registry *Registry
 	logger   *slog.Logger
 	upgrader websocket.Upgrader
+	// responseLimit is the most one agent response may be once joined. Zero, as
+	// in a Server built without NewServer, is the default.
+	responseLimit int
 	// auditor receives the records the tunnel listener writes about itself —
 	// today a displacement. Nil records nothing, which is what most tests want.
 	auditor Auditor
+}
+
+// limitOrDefault is the one-response ceiling a new tunnel is given.
+func (s *Server) limitOrDefault() int {
+	if s.responseLimit == 0 {
+		return maxResponseBody
+	}
+	return s.responseLimit
 }
 
 // ServerOptions wires the tunnel listener.
@@ -85,6 +96,9 @@ type ServerOptions struct {
 	// Registry is shared with the proxy. One is created when omitted.
 	Registry *Registry
 	Logger   *slog.Logger
+	// MaxResponseBytes is the most one agent response may be once joined. Zero
+	// is the default, 16 MiB. See ParseTunnelResponseLimit.
+	MaxResponseBytes int
 }
 
 // NewServer builds the tunnel listener.
@@ -99,9 +113,10 @@ func NewServer(opts ServerOptions) *Server {
 	}
 
 	return &Server{
-		store:    opts.Store,
-		registry: registry,
-		logger:   logger,
+		store:         opts.Store,
+		registry:      registry,
+		logger:        logger,
+		responseLimit: opts.MaxResponseBytes,
 		upgrader: websocket.Upgrader{
 			HandshakeTimeout: handshakeTimeout,
 			ReadBufferSize:   32 << 10,
@@ -181,7 +196,7 @@ func (s *Server) HandleAgent(c *gin.Context) {
 func (s *Server) serveTunnel(
 	conn *websocket.Conn, cluster *db.Cluster, hello Hello, source RequestSource, credential string,
 ) {
-	tunnel := newTunnel(conn, cluster.ID, cluster.Name, hello)
+	tunnel := newTunnelLimited(conn, cluster.ID, cluster.Name, hello, s.limitOrDefault())
 	tunnel.SourceAddr = source.Addr
 	tunnel.credential = credential
 
@@ -240,6 +255,9 @@ func (s *Server) serveTunnel(
 		ClusterName:      cluster.Name,
 		HeartbeatSeconds: int(heartbeatInterval.Seconds()),
 		Capabilities:     negotiateCapabilities(hello.Capabilities),
+		// Announced only when the operator set one: an unset ceiling is the
+		// default every agent already assumes.
+		MaxResponseBytes: s.responseLimit,
 	}}
 	if err := tunnel.send(welcome); err != nil {
 		s.dropTunnel(tunnel, cluster, err)

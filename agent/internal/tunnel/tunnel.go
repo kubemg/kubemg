@@ -79,6 +79,11 @@ type Client struct {
 	// connected drives the readiness probe: a pod whose tunnel is down should
 	// not report itself ready.
 	connected atomic.Bool
+	// limit is the most a response may be on the current connection: the
+	// agent's own cap or the ceiling the bastion announced, whichever is lower.
+	// It is set from each welcome, so a bastion restarted with another ceiling
+	// is followed on the next connect.
+	limit atomic.Int64
 	// cluster is the name the bastion bound this tunnel to, for logging.
 	mu      sync.Mutex
 	cluster string
@@ -266,6 +271,11 @@ func (c *Client) connectOnce(ctx context.Context) error {
 	c.mu.Lock()
 	c.cluster = welcome.ClusterName
 	c.mu.Unlock()
+	limit := kube.EffectiveLimit(c.kube.ResponseLimit(), welcome.MaxResponseBytes)
+	c.limit.Store(int64(limit))
+	if limit != kube.MaxResponseBody {
+		c.logger.Info("response cap for this connection", slog.Int("limit_bytes", limit))
+	}
 	c.connected.Store(true)
 	defer c.connected.Store(false)
 
@@ -460,8 +470,8 @@ func (c *Client) forwardInParts(ctx context.Context, id string, req protocol.Req
 	relayed := 0
 	for {
 		n, err := io.ReadFull(resp.Body, buf)
-		if relayed+n > kube.MaxResponseBody {
-			return protocol.Response{Error: kube.ErrResponseTooLarge.Error()}
+		if limit := c.responseLimit(); relayed+n > limit {
+			return protocol.Response{Error: kube.TooLargeMessage(limit)}
 		}
 		switch {
 		case err == nil:
@@ -578,4 +588,13 @@ func jitter(d time.Duration) time.Duration {
 		return minBackoff
 	}
 	return d/2 + time.Duration(rand.Int63n(int64(d)))
+}
+
+// responseLimit is the cap on a response relayed in parts on this connection.
+// Before any welcome has set it, it is the default every agent has always had.
+func (c *Client) responseLimit() int {
+	if limit := c.limit.Load(); limit > 0 {
+		return int(limit)
+	}
+	return kube.MaxResponseBody
 }
