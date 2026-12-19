@@ -35,6 +35,7 @@ const ROLE_HINT: Record<K8sRole, string> = {
   edit: 'Change workloads: scale, restart, edit manifests. No RBAC, no cluster-scoped resources.',
   'cluster-admin':
     'Everything, cluster-wide, including secrets and RBAC. Ask for the shortest window that will do.',
+  custom: 'Only what the cluster binds to your team. Not a level you can request.',
 }
 
 /** Fallback windows, used only if the API list has not arrived yet. The server

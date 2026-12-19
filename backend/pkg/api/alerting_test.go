@@ -359,3 +359,13 @@ func TestCanMute(t *testing.T) {
 		}
 	}
 }
+
+// A custom grant is not an edit grant, so it cannot mute.
+func TestCustomGrantCannotMute(t *testing.T) {
+	user := &db.User{ID: 5, Username: "custom"}
+	for _, ns := range []string{"", "payments"} {
+		if canMute(user, db.UserClusterAccess{K8sRole: db.K8sRoleCustom}, ns) {
+			t.Fatalf("a custom grant muted in %q", ns)
+		}
+	}
+}

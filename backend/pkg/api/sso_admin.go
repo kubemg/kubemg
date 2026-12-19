@@ -435,7 +435,7 @@ type ssoMappingRequest struct {
 	ExternalGroupPattern string `json:"external_group_pattern" binding:"required"`
 
 	TargetGroupID     uint     `json:"target_group_id"`
-	TargetK8sRole     string   `json:"target_k8s_role" binding:"omitempty,oneof=view edit cluster-admin"`
+	TargetK8sRole     string   `json:"target_k8s_role" binding:"omitempty,oneof=view edit cluster-admin custom"`
 	EnvironmentFilter string   `json:"environment_filter" binding:"omitempty,oneof=prod staging dev"`
 	Namespaces        []string `json:"namespaces"`
 	TargetSystemRole  string   `json:"target_system_role" binding:"omitempty,oneof=user admin"`
@@ -587,6 +587,12 @@ func (s *server) applyMappingRequest(
 	}
 	if err := db.CheckNamespaces(req.Namespaces); err != nil {
 		return err
+	}
+	// A rule's Kubernetes role is a direct grant to whoever the rule matches,
+	// with no group and so no team group to bind a Role to. custom needs one.
+	if req.TargetK8sRole == db.K8sRoleCustom {
+		return errors.New("a rule cannot grant the custom role directly: it is for a group, so grant a local " +
+			"group the custom role on the cluster and have the rule add people to that group")
 	}
 	if req.TargetK8sRole != "" &&
 		!slices.Contains([]string{db.K8sRoleView, db.K8sRoleEdit, db.K8sRoleClusterAdmin}, req.TargetK8sRole) {

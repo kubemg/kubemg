@@ -284,7 +284,7 @@ export interface Group {
 /** A permission targets either one account or every member of a group. */
 export type SubjectType = 'user' | 'group'
 
-export type K8sRole = 'cluster-admin' | 'edit' | 'view'
+export type K8sRole = 'cluster-admin' | 'edit' | 'view' | 'custom'
 
 export interface Permission {
   subject_type: SubjectType

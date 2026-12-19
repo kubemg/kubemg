@@ -12,6 +12,7 @@ import {
 } from '../api/client'
 import type { Cluster, Group, K8sRole, Permission, SubjectType, User } from '../api/types'
 import { AppShell } from '../components/AppShell'
+import { TeamRoleSheet } from '../components/TeamRoleSheet'
 import { formatInstant } from '../lib/time'
 import {
   Avatar,
@@ -31,7 +32,7 @@ import { useConfirm } from '../state/confirm-context'
 import { useUrlText } from '../lib/urlState'
 import { DOCS } from '../lib/docs'
 
-const K8S_ROLES: K8sRole[] = ['cluster-admin', 'edit', 'view']
+const K8S_ROLES: K8sRole[] = ['cluster-admin', 'edit', 'view', 'custom']
 
 /* cluster-admin is the only grant that can wreck a cluster, so it is the only
    one that reads as a warning. */
@@ -39,6 +40,7 @@ const ROLE_STYLE: Record<string, string> = {
   'cluster-admin': 'border-danger/40 bg-danger-soft text-danger',
   edit: 'border-accent/40 bg-accent-soft text-accent',
   view: 'border-ok/40 bg-ok-soft text-ok',
+  custom: 'border-line bg-surface text-muted',
 }
 
 /** A row of the matrix: one user or one group. */
@@ -324,6 +326,11 @@ export function PermissionsMatrix() {
           subject={editing.subject}
           cluster={editing.cluster}
           current={granted.get(cellKey(editing.subject.id, editing.cluster.id)) ?? null}
+          k8sName={
+            editing.subject.type === 'group'
+              ? (groups.find((group) => group.id === editing.subject.id)?.k8s_name ?? '')
+              : ''
+          }
           onClose={() => setEditing(null)}
           onSaved={async () => {
             setEditing(null)
@@ -339,16 +346,24 @@ function GrantSheet({
   subject,
   cluster,
   current,
+  k8sName,
   onClose,
   onSaved,
 }: {
   subject: Subject
   cluster: Cluster
   current: Permission | null
+  /** The group's Kubernetes name; empty for a user or a group that has none. */
+  k8sName: string
   onClose: () => void
   onSaved: () => Promise<void>
 }) {
   const [role, setRole] = useState<K8sRole>((current?.k8s_role as K8sRole) ?? 'view')
+  // custom asserts only a group's team name, so it is offered for a group on an
+  // agent cluster, and (so an existing one can be read) where it is already held.
+  const [roleHelper, setRoleHelper] = useState(false)
+  const customAllowed =
+    (subject.type === 'group' && cluster.connection_mode === 'agent') || current?.k8s_role === 'custom'
   const [namespaces, setNamespaces] = useState(current?.namespaces.join(', ') ?? '')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -397,6 +412,7 @@ function GrantSheet({
   }
 
   return (
+    <>
     <Sheet
       eyebrow={current ? 'Edit access' : 'Grant access'}
       title={`${subject.name} → ${cluster.name}`}
@@ -429,19 +445,30 @@ function GrantSheet({
       <Field
         label="Kubernetes role"
         htmlFor="k8s_role"
-        hint="cluster-admin grants full control of the cluster."
+        hint={
+          customAllowed
+            ? 'cluster-admin has full control. custom: only what the cluster binds.'
+            : 'cluster-admin grants full control of the cluster.'
+        }
       >
         <Select
           id="k8s_role"
           value={role}
           onChange={(event) => setRole(event.target.value as K8sRole)}
         >
-          {K8S_ROLES.map((value) => (
+          {K8S_ROLES.filter((value) => value !== 'custom' || customAllowed).map((value) => (
             <option key={value} value={value}>
               {value}
             </option>
           ))}
         </Select>
+      {role === 'custom' && subject.type === 'group' ? (
+          <div className="mt-2">
+            <Button type="button" variant="ghost" onClick={() => setRoleHelper(true)}>
+              Custom role: generate the Role to apply
+            </Button>
+          </div>
+        ) : null}
       </Field>
 
       <Field
@@ -463,5 +490,19 @@ function GrantSheet({
 
       {error ? <Notice tone="error">{error}</Notice> : null}
     </Sheet>
+    {roleHelper ? (
+      <TeamRoleSheet
+        clusterId={cluster.id}
+        groupName={subject.name}
+        k8sName={k8sName}
+        clusterName={cluster.name}
+        initialNamespaces={namespaces
+          .split(',')
+          .map((value) => value.trim())
+          .filter(Boolean)}
+        onClose={() => setRoleHelper(false)}
+      />
+    ) : null}
+    </>
   )
 }

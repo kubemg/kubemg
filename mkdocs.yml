@@ -125,6 +125,7 @@ nav:
       - Access:
           - The access model: access/model.md
           - Users and groups: access/users-and-groups.md
+          - Team roles: access/team-roles.md
           - Single sign-on: access/sso.md
           - Two-factor authentication: access/mfa.md
           - Password expiry: access/password-expiry.md
