@@ -579,3 +579,25 @@ func TestRedactRepoURLFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+// A custom grant is least privilege here too: Secret entries are hidden from it
+// exactly as they are from a view grant.
+func TestGitopsHidesSecretsFromACustomGrant(t *testing.T) {
+	record := gitopsRecord{
+		Tool: gitopsArgoCD, Namespace: "argocd", Name: "platform",
+		Resources: []gitopsResource{
+			{Kind: "Secret", Namespace: "team-a", Name: "db"},
+			{Kind: "Deployment", Namespace: "team-a", Name: "web"},
+		},
+	}
+	for _, role := range []string{"", db.K8sRoleView, db.K8sRoleCustom} {
+		got, visible := narrowGitopsRecord(record, db.UserClusterAccess{K8sRole: role})
+		if !visible || len(got.Resources) != 1 || got.Resources[0].Kind != "Deployment" {
+			t.Fatalf("role %q: expected the Secret hidden, got %+v", role, got.Resources)
+		}
+	}
+	got, _ := narrowGitopsRecord(record, db.UserClusterAccess{K8sRole: db.K8sRoleEdit})
+	if len(got.Resources) != 2 {
+		t.Fatalf("an edit grant should still see the Secret entry, got %+v", got.Resources)
+	}
+}

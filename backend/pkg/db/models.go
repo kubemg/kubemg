@@ -61,7 +61,22 @@ const (
 	K8sRoleClusterAdmin = "cluster-admin"
 	K8sRoleEdit         = "edit"
 	K8sRoleView         = "view"
+	// K8sRoleCustom is a grant level below view. A call asserts none of the three
+	// built-in role groups, only the person, kubemg:users and the team group of
+	// the group that holds the grant, so what the team may do is decided by the
+	// cluster's own bindings to that team group and nothing else. It needs a team
+	// group to be of any use, so it is a group grant on an agent cluster only.
+	K8sRoleCustom = "custom"
 )
+
+// K8sRoleLeast reports whether a grant's role is least privilege as far as
+// KubeMG's own features go: custom, which reads and changes nothing beyond what
+// the cluster binds to the team, and an empty role, which is treated as view.
+// Gates that a view grant fails (secrets, acknowledging a finding, changing an
+// alert) are failed by these too.
+func K8sRoleLeast(role string) bool {
+	return role == "" || role == K8sRoleView || role == K8sRoleCustom
+}
 
 // Cluster connection states.
 const (
@@ -710,8 +725,13 @@ func k8sRoleRank(role string) int {
 		return 3
 	case K8sRoleEdit:
 		return 2
-	case K8sRoleView:
+	case K8sRoleView, "":
+		// An empty role is read as view everywhere else, so it ranks as view and a
+		// custom grant never lowers it.
 		return 1
+	case K8sRoleCustom:
+		// Below view: a custom grant never wins a merge and never lowers one.
+		return 0
 	default:
 		return 0
 	}

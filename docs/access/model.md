@@ -18,7 +18,7 @@ A grant ties a user (directly) or a group (inherited by its members) to a cluste
 
 | Field | Meaning |
 | --- | --- |
-| `k8s_role` | `view`, `edit` or `cluster-admin`. |
+| `k8s_role` | `view`, `edit` or `cluster-admin`; for a group on an agent cluster also `custom` (see [Custom role](#the-custom-role)). |
 | `namespaces` | Empty means cluster-wide; otherwise the grant is limited to the listed namespaces. |
 | `source` | `local` (an administrator wrote it), `sso` (a federation mapping derived it, see [Single sign-on](sso.md)) or `jit` (a time-bound elevation, see [Just-in-time access](jit.md)). |
 | `expires_at` | Empty for a standing grant; set for a JIT elevation. |
@@ -30,7 +30,7 @@ A user can hold several grants for one cluster at once. They are merged, never o
 One resolution answers "what can this person do right now on every cluster": direct grants merged with everything inherited from groups. Adding someone to a group can never take access away.
 
 1. **An expired grant is dropped on read.** A JIT elevation stops counting the second its window ends, not when a background sweep deletes the row.
-2. **Several grants for one cluster are merged.** The stronger role wins (`cluster-admin` > `edit` > `view`). If either side is cluster-wide, the result is cluster-wide. Otherwise the namespace lists are unioned. The merged result has no expiry if either side has none.
+2. **Several grants for one cluster are merged.** The stronger role wins (`cluster-admin` > `edit` > `view` > `custom`). A `custom` grant never lowers another one. If either side is cluster-wide, the result is cluster-wide. Otherwise the namespace lists are unioned. The merged result has no expiry if either side has none.
 
 ### Worked example
 
@@ -59,8 +59,21 @@ Impersonate-Group: kubemg:users
 | `view` (also used when the role is empty) | `kubemg:view`, `kubemg:users` |
 | `edit` | `kubemg:edit`, `kubemg:users` |
 | `cluster-admin` | `kubemg:cluster-admin`, `kubemg:users` |
+| `custom` | `kubemg:users`, and the group's team name (see below) |
 
 Groups carry the role, never the namespace list; namespace scope is enforced by the proxy (below).
+
+### The custom role
+
+`custom` is a grant level below `view`. A call under it asserts the person, `kubemg:users` and the team name of the group that holds the grant (`kubemg:g:<kubernetes-name>`), and **none** of `kubemg:view`, `kubemg:edit` or `kubemg:cluster-admin`. RBAC is additive, so a team that should do *less* than `view` (for example open a shell in three named workloads and read nothing else) cannot be built from `view`. With `custom` the team's reach is exactly what the cluster's own Roles bind to `kubemg:g:<kubernetes-name>`, and nothing else.
+
+- It is a **group** grant on an **agent** cluster. It is refused, with the reason, on a direct user grant, on an SSO rule's own Kubernetes role (the rule has no group; grant a local group `custom` and let the rule add people to that group), on a direct-mode cluster, and for a group that has no Kubernetes name yet.
+- Until an administrator has confirmed the team on that cluster (see below), a `custom` member asserts only `kubemg:users` and can do nothing beyond what that group is bound to.
+- KubeMG's own features treat `custom` as least privilege: Secrets are hidden in GitOps views, a finding cannot be acknowledged, and an alert cannot be muted. Namespace scope, guardrails, JIT and the audit trail work as for any other level.
+- `kubemg:users` still reads CRD definitions, Gateway API and Istio objects, and PrometheusRules (`kubemg-custom-resource-view`), so a `custom` member can read those too.
+- Removing someone from the group removes the access with no change on the cluster.
+
+A step-by-step example, including the Role to bind and the single sign-on route, is in [Team roles](team-roles.md).
 
 ### Team groups
 

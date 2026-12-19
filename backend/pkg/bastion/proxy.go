@@ -1104,6 +1104,11 @@ func ImpersonationGroups(grant db.UserClusterAccess, cluster *db.Cluster) []stri
 		role = db.K8sRoleView
 	}
 	asserted, _ := TeamGroups(grant, cluster)
+	// A custom grant asserts none of the three built-in role groups: what the
+	// caller may do is whatever the cluster binds to their team group, and no more.
+	if role == db.K8sRoleCustom {
+		return append([]string{GroupAllUsers}, asserted...)
+	}
 	return append([]string{GroupPrefix + role, GroupAllUsers}, asserted...)
 }
 

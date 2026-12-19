@@ -731,3 +731,61 @@ func TestLinkingASlackMemberToAnAccount(t *testing.T) {
 		t.Fatalf("a non-admin linking: want 403, got %d", rec.Code)
 	}
 }
+
+// The custom role asserts only a group's team name, so it is granted to a group
+// on an agent cluster, and refused with a reason everywhere else.
+func TestCustomRoleIsAGroupGrantOnAnAgentCluster(t *testing.T) {
+	env := newTestEnv(t)
+	admin := env.store.addUser("admin", "pw", db.RoleAdmin)
+	member := env.store.addUser("devops", "pw", db.RoleUser)
+	group := env.store.addGroup("Payments Team")
+	agent := env.store.addAgentCluster("edge", db.EnvDev, "kmg_tok")
+	direct := env.store.addCluster("prod-eu", db.EnvProd)
+	token := env.tokenFor(t, admin)
+	assign := func(body map[string]any) *httptest.ResponseRecorder {
+		return env.do(t, http.MethodPost, "/api/v1/permissions/assign", token, body)
+	}
+
+	// A user, directly: there is no team name to bind.
+	rec := assign(map[string]any{"subject_type": "user", "subject_id": member.ID, "cluster_id": agent.ID, "k8s_role": "custom"})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "for a group") {
+		t.Fatalf("a direct custom grant: expected 400 with a reason, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	// A group, on a direct-mode cluster: no agent, no team group.
+	rec = assign(map[string]any{"subject_type": "group", "subject_id": group.ID, "cluster_id": direct.ID, "k8s_role": "custom"})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "agent cluster") {
+		t.Fatalf("custom on a direct cluster: expected 409 with a reason, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	// A group with no Kubernetes name yet.
+	nameless := env.store.addGroup("Legacy")
+	nameless.K8sName = ""
+	rec = assign(map[string]any{"subject_type": "group", "subject_id": nameless.ID, "cluster_id": agent.ID, "k8s_role": "custom"})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Kubernetes name") {
+		t.Fatalf("custom for a group without a name: expected 409, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	// The case that works.
+	rec = assign(map[string]any{"subject_type": "group", "subject_id": group.ID, "cluster_id": agent.ID, "k8s_role": "custom"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("custom for a group on an agent cluster: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := env.store.groupAccess[group.ID][agent.ID].K8sRole; got != db.K8sRoleCustom {
+		t.Fatalf("stored role = %q, want custom", got)
+	}
+	// An unknown role is still refused.
+	rec = assign(map[string]any{"subject_type": "group", "subject_id": group.ID, "cluster_id": agent.ID, "k8s_role": "root"})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("an unknown role: expected 400, got %d", rec.Code)
+	}
+}
+
+// An SSO rule's Kubernetes role is a direct grant to whoever it matches, with no
+// group behind it, so custom is refused there with the way to do it instead.
+func TestSSORuleCannotGrantCustomDirectly(t *testing.T) {
+	s := &server{}
+	err := s.applyMappingRequest(context.Background(),
+		ssoMappingRequest{ExternalGroupPattern: "platform", TargetK8sRole: db.K8sRoleCustom},
+		&db.SSOGroupMapping{}, false)
+	if err == nil || !strings.Contains(err.Error(), "for a group") {
+		t.Fatalf("expected a refusal naming the group route, got %v", err)
+	}
+}
