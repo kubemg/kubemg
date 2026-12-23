@@ -215,7 +215,11 @@ func (p *Proxy) serveBodyStream(c *gin.Context, tunnel *Tunnel, event *Event, he
 		select {
 		case chunk, open := <-stream.Chunks():
 			if !open {
-				p.recordStreamClose(c, event, sent, 0, stream.Err())
+				cause := stream.Err()
+				p.recordStreamClose(c, event, sent, 0, cause)
+				if cause != nil {
+					cutResponse(c)
+				}
 				return
 			}
 			if _, err := c.Writer.Write(chunk.Data); err != nil {
@@ -242,6 +246,29 @@ func (p *Proxy) serveBodyStream(c *gin.Context, tunnel *Tunnel, event *Event, he
 		case <-c.Request.Context().Done():
 			p.recordStreamClose(c, event, sent, 0, nil)
 			return
+		}
+	}
+}
+
+// cutResponse marks a response whose body stopped before its end. The status has
+// long been sent, so the one way left to say so is to break the connection
+// off, as the API server's own would have been: returning normally writes the
+// final chunk, and `kubectl logs -f` takes half a log for all of it.
+func cutResponse(c *gin.Context) {
+	_ = c.Error(http.ErrAbortHandler)
+	c.Abort()
+}
+
+// BreakOffCutResponses aborts the connection under a response cutResponse
+// marked. net/http does that for a handler that panics with ErrAbortHandler,
+// and gin.Recovery would swallow the panic, so this is registered before it.
+func BreakOffCutResponses() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Next()
+		for _, err := range c.Errors {
+			if errors.Is(err.Err, http.ErrAbortHandler) {
+				panic(http.ErrAbortHandler)
+			}
 		}
 	}
 }
