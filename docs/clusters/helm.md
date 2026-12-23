@@ -45,10 +45,10 @@ Install from a [registered repository](#chart-repositories). The version is reso
 
 ## Writing values only
 
-`PUT .../resources/helm/releases/:name/values` works like `helm upgrade --reuse-values`: it reads the chart stored on the release, re-renders it with the new values and applies the result as an upgrade does. No repository needs to be reachable, because Helm stores the whole chart on the release.
+`PUT .../resources/helm/releases/:name/values` works like `helm upgrade --reuse-values`: it reads the chart stored on the release, re-renders it with the new values and applies the result as an upgrade does. No repository needs to be reachable, because Helm stores the chart on the release.
 
-!!! note "The one case that cannot be rendered"
-    If the release's Secret has no stored chart, the write only appends a new revision (`sh.helm.release.v1.<name>.v<n+1>`) carrying the previous chart and manifest forward. The cluster keeps running what it ran before. The response's `helmValuesWarning` says so whenever it applies.
+!!! note "Releases that cannot be rendered"
+    A release the `helm` CLI wrote does not carry its subcharts: Helm leaves them out of what it stores. Rendering such a release again would remove everything they installed, so KubeMG does not. The same goes for a release whose Secret has no stored chart. The write then only appends a new revision (`sh.helm.release.v1.<name>.v<n+1>`) carrying the previous chart and manifest forward. The cluster keeps running what it ran before. The response's `helmValuesWarning` says so whenever it applies.
 
 ## History and rollback
 

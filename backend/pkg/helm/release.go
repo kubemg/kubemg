@@ -319,7 +319,48 @@ func (r *Release) LoadedChart() (*chart.Chart, error) {
 		return nil, fmt.Errorf("this release does not carry its chart, so it cannot be re-rendered - " +
 			"it was written by something that stripped the chart from the release")
 	}
+	if name := r.missingSubchart(); name != "" {
+		return nil, fmt.Errorf("this release does not carry its subchart %q, as releases the helm CLI "+
+			"writes do not, so rendering it again would remove what that subchart installed - "+
+			"upgrade it from its chart repository instead", name)
+	}
 	return r.Chart.chart(), nil
+}
+
+// missingSubchart names a subchart that produced part of this release and is not
+// in the chart stored on it. Helm itself stores a release without any of its
+// subcharts: they are in the unexported field above.
+func (r *Release) missingSubchart() string {
+	carried := map[string]bool{}
+	for _, dependency := range r.Chart.Dependencies {
+		if dependency.Metadata != nil {
+			carried[dependency.Metadata.Name] = true
+		}
+	}
+	for _, declared := range r.Chart.Metadata.Dependencies {
+		if declared != nil && declared.Alias != "" && carried[declared.Name] {
+			carried[declared.Alias] = true
+		}
+	}
+
+	sources := make([]string, 0, 16)
+	for _, document := range splitManifest(r.Manifest) {
+		sources = append(sources, document.source)
+	}
+	for _, hook := range r.Hooks {
+		sources = append(sources, hook.Path)
+	}
+	for _, source := range sources {
+		// `parent/charts/child/templates/x.yaml`
+		below, ok := strings.CutPrefix(source, r.Chart.Metadata.Name+"/charts/")
+		if !ok {
+			continue
+		}
+		if name, _, ok := strings.Cut(below, "/"); ok && !carried[name] {
+			return name
+		}
+	}
+	return ""
 }
 
 // chart converts one stored chart, recursively, attaching subcharts as Helm's
