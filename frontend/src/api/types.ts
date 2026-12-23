@@ -930,6 +930,9 @@ export interface Pod {
   name: string
   namespace: string
   phase: string
+  /** What holds the pod back where no container of its own says so:
+      `Init:CrashLoopBackOff`, `Evicted`. */
+  reason?: string
   node: string
   pod_ip?: string
   ready: number
