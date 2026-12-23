@@ -684,7 +684,17 @@ export function Explore() {
     () => clusters.filter((entry) => entry.connection_mode === 'agent' && entry.agent_attached),
     [clusters],
   )
-  const cluster = reachable.find((entry) => entry.id === clusterId) ?? null
+  // Something is open over the list, and may hold what somebody is typing.
+  const busy = Boolean(detail || creating || installing || templating)
+  const attached = reachable.find((entry) => entry.id === clusterId) ?? null
+  // An agent that is away for one poll, because its pod moved or this server
+  // restarted, must not take an open sheet and the draft in it along. The page
+  // stays up for it, and reads and writes fail in their own words meanwhile.
+  const cluster =
+    attached ??
+    (busy
+      ? (clusters.find((entry) => entry.id === clusterId && entry.connection_mode === 'agent') ?? null)
+      : null)
 
   // The findings summary, for the workload and CronJob rows' badges. Asked only
   // where the server will answer (an unscoped cluster-admin grant) and only on
@@ -910,7 +920,7 @@ export function Explore() {
     [selectedKeys],
   )
 
-  if (!clustersLoading && reachable.length === 0) {
+  if (!clustersLoading && reachable.length === 0 && !cluster) {
     return (
       <AppShell title={item.label}>
         <div className="card">
