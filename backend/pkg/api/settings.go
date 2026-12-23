@@ -204,6 +204,13 @@ const (
 // to the environment values rather than erroring: generating an install command
 // with the boot-time address is far better than not generating one at all.
 func (s *server) settings(ctx context.Context) runtimeSettings {
+	out, _ := s.readSettings(ctx)
+	return out
+}
+
+// readSettings is settings for a caller that must not act on the fallback: with
+// the error it returns, what an administrator chose is unknown.
+func (s *server) readSettings(ctx context.Context) (runtimeSettings, error) {
 	out := runtimeSettings{
 		PublicURL:            s.publicURL,
 		AgentImage:           s.agentImage,
@@ -241,7 +248,7 @@ func (s *server) settings(ctx context.Context) runtimeSettings {
 	}
 	stored, err := s.store.Settings(ctx)
 	if err != nil {
-		return out
+		return out, err
 	}
 	// On unless stored otherwise, and only once the settings could be read: an
 	// administrator's "off" must not turn into "on" because the database blinked.
@@ -314,7 +321,7 @@ func (s *server) settings(ctx context.Context) runtimeSettings {
 	}
 	out.SessionRecordingRetentionDays = clampRecordingRetention(
 		storedDays(stored, db.SettingSessionRecordingRetentionDays), out.AuditRetentionDays)
-	return out
+	return out, nil
 }
 
 // clampRecordingRetention resolves how long recordings are kept. Unset takes the
@@ -409,23 +416,29 @@ func storedKubeconfigMaxTTLHours(stored map[string]string) int {
 
 // auditPolicySnapshot is the settings above reduced to the two questions the
 // gateway's hot path asks.
-func (s *server) auditPolicySnapshot(ctx context.Context) auditpolicy.Snapshot {
-	resolved := s.settings(ctx)
+func (s *server) auditPolicySnapshot(ctx context.Context) (auditpolicy.Snapshot, error) {
+	resolved, err := s.readSettings(ctx)
+	if err != nil {
+		return auditpolicy.Snapshot{}, err
+	}
 	var verbs []string
 	if resolved.AuditVerbsSelected {
 		verbs = resolved.AuditVerbs
 	}
-	return auditpolicy.NewSnapshot(verbs, resolved.RecordExecSessions)
+	return auditpolicy.NewSnapshot(verbs, resolved.RecordExecSessions), nil
 }
 
 // publishAuditPolicy resolves the audit settings and hands them to the gateway.
 // It is called at boot, after every settings write, and on a timer — the timer is
-// what makes a second replica pick up a change one of its siblings saved.
+// what makes a second replica pick up a change one of its siblings saved. A
+// failed settings read keeps what was published, as publishRateLimit does.
 func (s *server) publishAuditPolicy(ctx context.Context) {
 	if s.auditPolicy == nil {
 		return
 	}
-	s.auditPolicy.Store(s.auditPolicySnapshot(ctx))
+	if snapshot, err := s.auditPolicySnapshot(ctx); err == nil {
+		s.auditPolicy.Store(snapshot)
+	}
 }
 
 // publishRateLimit hands the resolved call budget to the gateway, which reads
