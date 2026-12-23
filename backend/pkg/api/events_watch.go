@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kubemg/kubemg/backend/pkg/bastion"
 	"github.com/kubemg/kubemg/backend/pkg/db"
 )
 
@@ -553,7 +554,19 @@ func (s *server) streamEvents(ctx context.Context, user *db.User, cluster *db.Cl
 		return err
 	}
 	defer stream.Close(nil)
+	return foldEvents(ctx, stream, ring)
+}
 
+// eventStream is the part of a bastion.Stream foldEvents reads.
+type eventStream interface {
+	Chunks() <-chan bastion.StreamData
+	Consumed(n int)
+	Done() <-chan struct{}
+	Err() error
+}
+
+// foldEvents reads a watch into the ring until it ends.
+func foldEvents(ctx context.Context, stream eventStream, ring *eventRing) error {
 	// A watch is newline-delimited JSON, and one event can span several tunnel
 	// chunks — so the chunks are reassembled rather than parsed one at a time.
 	reader := newLineAssembler()
@@ -567,6 +580,9 @@ func (s *server) streamEvents(ctx context.Context, user *db.User, cluster *db.Cl
 			if !open {
 				return stream.Err()
 			}
+			// The stream counts what it is owed: unreported, a watch that keeps
+			// up is still cut off once it has carried the whole budget.
+			stream.Consumed(len(chunk.Data))
 			for _, line := range reader.push(chunk.Data) {
 				if err := applyWatchLine(ring, line); err != nil {
 					// A single unreadable frame is not a reason to tear down a
