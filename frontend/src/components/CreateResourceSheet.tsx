@@ -9,6 +9,7 @@ import { initialObjectForm, objectFormKind, renderObjectManifest } from '../lib/
 import type { ResourceItem } from '../lib/resources'
 import { resourceSingular } from '../lib/resources'
 import { useAuth } from '../state/auth-context'
+import { useConfirm } from '../state/confirm-context'
 import { Button, Field, Notice, Segmented, Select, Sheet, Spinner } from './primitives'
 import { ObjectFormFields } from './ObjectFormFields'
 import { SaveAsTemplateSheet } from './SaveAsTemplateSheet'
@@ -100,6 +101,26 @@ export function CreateResourceSheet({
 
   const missingNamespace = namespaced && target.trim() === ''
 
+  // What the sheet opened with. Anything else, until the cluster has stored it,
+  // is work that closing would throw away. Escape and a click beside the sheet
+  // close it too, so they ask as well, and wait out a create that is running.
+  const [opened] = useState(draft)
+  const confirm = useConfirm()
+  function close() {
+    if (saving) return
+    if (created || draft === opened) {
+      onClose()
+      return
+    }
+    void confirm({
+      title: 'Discard this manifest?',
+      body: 'Closing discards what you typed.',
+      confirmLabel: 'Discard',
+    }).then((agreed) => {
+      if (agreed) onClose()
+    })
+  }
+
   function updateForm(next: ObjectFormValues) {
     const yaml = renderObjectManifest(next)
     setForm(next)
@@ -153,7 +174,7 @@ export function CreateResourceSheet({
       width="xl"
       eyebrow={cluster.name}
       title={`Create ${singular}`}
-      onClose={onClose}
+      onClose={close}
       footer={
         created ? (
           <Button type="button" variant="primary" onClick={onClose}>
@@ -175,7 +196,7 @@ export function CreateResourceSheet({
               <RotateCcw aria-hidden="true" className="size-3.5" />
               {formKind ? 'Reset' : 'Reset to template'}
             </Button>
-            <Button type="button" onClick={onClose} disabled={saving}>
+            <Button type="button" onClick={close} disabled={saving}>
               Cancel
             </Button>
             <Button
