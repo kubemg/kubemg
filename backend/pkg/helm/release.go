@@ -356,5 +356,27 @@ func cloneChart(loaded *chart.Chart) *chart.Chart {
 	if loaded == nil {
 		return nil
 	}
-	return storedChartOf(loaded).chart()
+	clone := storedChartOf(loaded).chart()
+	ownMetadata(clone)
+	return clone
+}
+
+// ownMetadata gives a chart tree metadata of its own. Resolving the subcharts
+// renames an aliased one and strikes a disabled one from the list in it, and
+// the chart that gets stored needs that list as the chart's author wrote it.
+func ownMetadata(loaded *chart.Chart) {
+	if loaded.Metadata != nil {
+		metadata := *loaded.Metadata
+		metadata.Dependencies = make([]*chart.Dependency, 0, len(loaded.Metadata.Dependencies))
+		for _, declared := range loaded.Metadata.Dependencies {
+			if declared != nil {
+				dependency := *declared
+				metadata.Dependencies = append(metadata.Dependencies, &dependency)
+			}
+		}
+		loaded.Metadata = &metadata
+	}
+	for _, dependency := range loaded.Dependencies() {
+		ownMetadata(dependency)
+	}
 }
