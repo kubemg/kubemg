@@ -298,3 +298,37 @@ func TestACallPastTheCeilingWaitsForASlot(t *testing.T) {
 		t.Fatal("a released slot was not handed on")
 	}
 }
+
+// An API server that goes away part-way through an answer must not leave the
+// caller with half a log and a 200.
+func TestABodyTheAPIServerNeverFinishedEndsInAnError(t *testing.T) {
+	const size = protocol.ResponsePartSize + 1000
+	for name, length := range map[string]string{"content-length": "9999999", "chunked": ""} {
+		client := apiServing(t, nil)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if length != "" {
+				w.Header().Set("Content-Length", length)
+			}
+			_, _ = w.Write(bytes.Repeat([]byte("x"), size))
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}))
+		t.Cleanup(server.Close)
+		tokenPath := filepath.Join(t.TempDir(), "token")
+		if err := os.WriteFile(tokenPath, []byte("sa-token"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		kubeClient, err := kube.New(kube.Options{APIURL: server.URL, InsecureSkipVerify: true, TokenPath: tokenPath})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.kube = kubeClient
+
+		got := client.forwardInParts(t.Context(), "1", protocol.Request{Method: http.MethodGet, Path: "/log"},
+			queuedWriter(8), make([]byte, protocol.ResponsePartSize))
+		if got.Error == "" {
+			t.Errorf("%s: a body cut short was answered as status %d with a final slice of %d bytes",
+				name, got.Status, len(got.Body))
+		}
+	}
+}
