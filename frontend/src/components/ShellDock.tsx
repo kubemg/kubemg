@@ -56,10 +56,14 @@ export function ShellDock() {
   const read = useCallback(async (id: number) => {
     try {
       const next = await fetchShell(id)
+      // The dock has moved to another cluster, or been hidden, since this was
+      // asked: the terminal it closed asks one last time on its way out.
+      if (shownFor.current !== id) return null
       setState(next)
       setError(null)
       return next
     } catch (cause) {
+      if (shownFor.current !== id) return null
       setError(errorMessage(cause, 'Could not read the shell.'))
       if (isRefusal(cause)) setRefused(true)
       return null
