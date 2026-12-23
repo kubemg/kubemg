@@ -47,6 +47,10 @@ const (
 	// of distinct questions; this is the ceiling that keeps a cache from
 	// becoming a leak.
 	DefaultMaxEntries = 4096
+
+	// minSweepInterval keeps a cache of very short lives from being walked
+	// continuously.
+	minSweepInterval = time.Second
 )
 
 type entry[V any] struct {
@@ -59,12 +63,14 @@ type entry[V any] struct {
 
 // Cache is a thread-safe TTL cache. It is safe for concurrent use and holds no
 // goroutine of its own: expired entries are dropped when they are read, and
-// swept when the cache fills.
+// swept by a timer that runs only while there are any to drop.
 type Cache[V any] struct {
 	mu      sync.Mutex
 	ttl     time.Duration
 	max     int
 	entries map[string]entry[V]
+	// sweeping is whether a sweep is already due.
+	sweeping bool
 }
 
 // New builds a cache with the given entry lifetime. A TTL of zero or less takes
@@ -149,6 +155,35 @@ func (c *Cache[V]) PutFor(scope, key string, value V, ttl time.Duration) {
 		c.evictLocked()
 	}
 	c.entries[key] = entry[V]{scope: scope, value: value, expires: time.Now().Add(ttl)}
+	c.sweepLaterLocked()
+}
+
+// sweepLaterLocked has the expired entries dropped in a while. Most questions
+// are never asked twice, so without it their answers, up to megabytes each,
+// would stay until the cache filled.
+func (c *Cache[V]) sweepLaterLocked() {
+	if c.sweeping {
+		return
+	}
+	c.sweeping = true
+	time.AfterFunc(max(c.ttl, minSweepInterval), func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.sweeping = false
+		c.dropExpiredLocked()
+		if len(c.entries) > 0 {
+			c.sweepLaterLocked()
+		}
+	})
+}
+
+func (c *Cache[V]) dropExpiredLocked() {
+	now := time.Now()
+	for key, found := range c.entries {
+		if !now.Before(found.expires) {
+			delete(c.entries, key)
+		}
+	}
 }
 
 // InvalidateScope drops every entry in a scope. This is the call a write makes:
@@ -178,12 +213,7 @@ func (c *Cache[V]) Len() int {
 // nothing; if the cache is genuinely full of live entries, the soonest to
 // expire are dropped, because they have the least life left to serve.
 func (c *Cache[V]) evictLocked() {
-	now := time.Now()
-	for key, found := range c.entries {
-		if !now.Before(found.expires) {
-			delete(c.entries, key)
-		}
-	}
+	c.dropExpiredLocked()
 	if len(c.entries) < c.max {
 		return
 	}

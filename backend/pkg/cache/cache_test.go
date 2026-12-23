@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -153,4 +154,31 @@ func TestCacheIsSafeUnderConcurrentUse(t *testing.T) {
 		}(worker)
 	}
 	group.Wait()
+}
+
+// A question asked once is never read again, so nothing but the sweep would
+// let go of its answer.
+func TestExpiredEntriesAreDroppedWithoutBeingAskedFor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New[string](5 * time.Second)
+		for i := range 100 {
+			c.Put("cluster-1", Key(strconv.Itoa(i)), "body")
+		}
+		c.PutFor("cluster-1", "long", "body", 30*time.Second)
+
+		time.Sleep(11 * time.Second)
+		if got := c.Len(); got != 1 {
+			t.Fatalf("%d entries held after the short ones expired, want 1", got)
+		}
+		time.Sleep(25 * time.Second)
+		if got := c.Len(); got != 0 {
+			t.Fatalf("%d entries held after all of them expired", got)
+		}
+		// The timer stopped with nothing left to sweep, and starts again.
+		c.Put("cluster-1", "again", "body")
+		time.Sleep(11 * time.Second)
+		if got := c.Len(); got != 0 {
+			t.Fatalf("%d entries held after the sweep started again", got)
+		}
+	})
 }
