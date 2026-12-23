@@ -134,10 +134,14 @@ export function WorkloadLogView({
     return seq.current
   }, [])
 
+  const found = useRef(false)
+
+  /** Finds the pods, which the effect below then reads. */
   const resolve = useCallback(async () => {
     setResolving(true)
     try {
       const result = await fetchWorkloadPods(cluster.id, kind, name, namespace)
+      found.current = true
       setResolved(result)
       // Keep the chosen container across a refresh where it still exists; a
       // rollout that renamed it falls back to the first one rather than to a
@@ -147,8 +151,10 @@ export function WorkloadLogView({
       )
       setResolveError(null)
     } catch (err) {
-      setResolveError(errorMessage(err, `Could not find this ${label.toLowerCase()}’s pods.`))
-      setResolved(null)
+      const message = errorMessage(err, `Could not find this ${label.toLowerCase()}’s pods.`)
+      // On a reload the lines already read are still worth having.
+      if (found.current) setFailures([message])
+      else setResolveError(message)
     } finally {
       setResolving(false)
     }
@@ -214,10 +220,15 @@ export function WorkloadLogView({
     }
   }, [cluster.id, targets, container, nextSeq])
 
+  // Read when the pods or the container change, but not when following ends: the
+  // last lines of pods that are gone cannot be read a second time.
+  const streaming = useRef(following)
   useEffect(() => {
-    if (following) return
-    void load()
-  }, [load, following])
+    streaming.current = following
+  }, [following])
+  useEffect(() => {
+    if (!streaming.current) void load()
+  }, [load])
 
   /*
    * Following opens one stream per pod and appends as each one arrives. A pod
@@ -366,8 +377,12 @@ export function WorkloadLogView({
           {following ? 'Stop following' : `Follow ${targets.length} pods`}
         </Button>
         {!following ? (
-          <Button type="button" size="sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCw aria-hidden="true" className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+          // Finds the pods again first: after a rollout the ones on screen are gone.
+          <Button type="button" size="sm" onClick={() => void resolve()} disabled={loading || resolving}>
+            <RefreshCw
+              aria-hidden="true"
+              className={`size-3.5 ${loading || resolving ? 'animate-spin' : ''}`}
+            />
             Reload
           </Button>
         ) : null}
