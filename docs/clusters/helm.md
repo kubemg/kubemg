@@ -39,6 +39,7 @@ Install from a [registered repository](#chart-repositories). The version is reso
 - A field the chart stopped rendering is removed. A field the chart never wrote is left alone.
 - Writes carry the object's `resourceVersion`, so a concurrent change gives `409` instead of being overwritten.
 - Objects the previous revision wrote and this one does not are deleted last. A failed delete there does not fail the upgrade.
+- An upgrade that fails leaves the last deployed revision marked `deployed`, as Helm does. The next one that succeeds, or an uninstall, also removes what was still in place from before the failure.
 
 ??? info "Why it works this way"
     The merge is three-way: original is what the previous revision rendered, modified is this render, live is what the cluster holds. Writes are a full `PUT` because the tunnel carries one content type.

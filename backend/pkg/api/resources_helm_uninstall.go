@@ -81,13 +81,9 @@ func (s *server) uninstallHelmRelease(c *gin.Context) {
 	if !ok {
 		return
 	}
-	current, ok := parsedRelease(c, revisions[0])
-	if !ok {
-		return
-	}
 
-	objects, err := helm.ManifestObjects(current.Manifest, namespace)
-	if err != nil || len(objects) == 0 {
+	objects := installedObjects(revisions, namespace)
+	if len(objects) == 0 {
 		// Refused rather than reduced to "delete the Secrets". A release whose
 		// manifest KubeMG cannot read is one whose objects it cannot name, and
 		// removing the record while leaving them running is the worst of the
