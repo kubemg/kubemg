@@ -140,8 +140,21 @@ func (s *Stream) Send(chunk StreamData) error {
 
 // Close ends the stream and tells the agent to stop. It is safe to call more
 // than once; only the first cause is kept.
+//
+// Telling the agent waits for room in the tunnel's queue, so the read loop
+// calls end instead: nothing arrives for anybody while that is waiting.
 func (s *Stream) Close(cause error) {
+	if s.end(cause) {
+		s.tellAgent(cause)
+	}
+}
+
+// end is Close without a word to the agent. It never blocks, and reports
+// whether this call was the one that ended the stream.
+func (s *Stream) end(cause error) bool {
+	ended := false
 	s.closeOnce.Do(func() {
+		ended = true
 		s.mu.Lock()
 		s.err = cause
 		s.mu.Unlock()
@@ -152,18 +165,30 @@ func (s *Stream) Close(cause error) {
 		close(s.data)
 		s.dataMu.Unlock()
 		s.tunnel.dropStream(s.ID)
-
-		// Best effort: if the tunnel is already gone there is nobody to tell.
-		message := ""
-		if cause != nil {
-			message = cause.Error()
-		}
-		_ = s.tunnel.send(Message{
-			Type:        MessageStreamClose,
-			ID:          s.ID,
-			StreamClose: &StreamClose{Error: message},
-		})
 	})
+	return ended
+}
+
+// tellAgent is best effort: if the tunnel is already gone there is nobody to
+// tell.
+func (s *Stream) tellAgent(cause error) {
+	message := ""
+	if cause != nil {
+		message = cause.Error()
+	}
+	_ = s.tunnel.send(Message{
+		Type:        MessageStreamClose,
+		ID:          s.ID,
+		StreamClose: &StreamClose{Error: message},
+	})
+}
+
+// dropBacklogged ends a stream whose consumer fell too far behind, from the
+// read loop.
+func (s *Stream) dropBacklogged() {
+	if s.end(ErrStreamBacklog) {
+		go s.tellAgent(ErrStreamBacklog)
+	}
 }
 
 // deliver hands a chunk to the consumer without ever blocking the tunnel's read
@@ -173,12 +198,12 @@ func (s *Stream) deliver(chunk StreamData) {
 	size := int64(len(chunk.Data))
 	if s.queued.Add(size) > streamBufferBytes {
 		s.queued.Add(-size)
-		s.Close(ErrStreamBacklog)
+		s.dropBacklogged()
 		return
 	}
 
 	// The send is non-blocking, so holding the lock across it costs nothing;
-	// Close is called only after the lock is released, since it takes it too.
+	// the stream is ended only after the lock is released, since that takes it too.
 	s.dataMu.Lock()
 	if s.dataClosed {
 		s.dataMu.Unlock()
@@ -191,7 +216,7 @@ func (s *Stream) deliver(chunk StreamData) {
 	default:
 		s.dataMu.Unlock()
 		s.queued.Add(-size)
-		s.Close(ErrStreamBacklog)
+		s.dropBacklogged()
 	}
 }
 
