@@ -9,7 +9,7 @@ import {
 } from '../../api/client'
 import type { HelmRepository, HelmRepositoryInput } from '../../api/types'
 import { relativeAge } from '../../lib/time'
-import { Button, Field, IconButton, Notice, Panel, Pill, Sheet, TextInput } from '../primitives'
+import { Button, EmptyState, Field, IconButton, Notice, Panel, Pill, Sheet, TextInput } from '../primitives'
 import { useConfirm } from '../../state/confirm-context'
 import { useResult } from '../../state/result-context'
 
@@ -108,9 +108,7 @@ export function HelmRepositoriesPanel() {
         {loading ? <p className="px-4 py-6 text-body text-muted">Loading…</p> : null}
 
         {!loading && repositories.length === 0 ? (
-          <p className="px-4 py-6 text-body text-muted">
-            No repositories configured.
-          </p>
+          <EmptyState title="No repositories configured" />
         ) : null}
 
         <ul className="divide-y divide-line-soft">

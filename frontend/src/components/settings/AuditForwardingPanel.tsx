@@ -16,6 +16,7 @@ import type {
 import {
   Age,
   Button,
+  EmptyState,
   Field,
   IconButton,
   Notice,
@@ -161,7 +162,7 @@ export function AuditForwardingPanel() {
         {loading ? <p className="px-4 py-6 text-body text-muted">Loading…</p> : null}
 
         {!loading && forwarders.length === 0 ? (
-          <p className="px-4 py-6 text-center text-body text-muted">No destinations</p>
+          <EmptyState title="No destinations" />
         ) : null}
 
         <ul className="divide-y divide-line-soft">

@@ -18,6 +18,7 @@ import type {
 } from '../../api/types'
 import {
   Button,
+  EmptyState,
   Field,
   IconButton,
   InfoTip,
@@ -214,9 +215,7 @@ export function GuardrailSettingsPanel({ clusters }: { clusters: Cluster[] }) {
         {loading ? <p className="px-4 py-6 text-body text-muted">Loading…</p> : null}
 
         {!loading && policies.length === 0 ? (
-          <p className="px-4 py-6 text-body text-muted">
-            No guardrails yet.
-          </p>
+          <EmptyState title="No guardrails yet" />
         ) : null}
 
         <ul className="divide-y divide-line-soft">

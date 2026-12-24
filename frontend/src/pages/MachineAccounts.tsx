@@ -20,6 +20,7 @@ import {
   Age,
   ActivityTag,
   Button,
+  EmptyState,
   Pill,
   Field,
   IconButton,
@@ -320,10 +321,9 @@ export function MachineAccounts() {
           </Table>
 
           {!loading && visible.length === 0 ? (
-            <p className="flex flex-col items-center gap-2 border-t border-line-soft px-4 py-10 text-center text-body text-muted">
-              <Bot aria-hidden="true" className="size-5 text-faint" />
-              {accounts.length === 0 ? 'No machine accounts' : 'Nothing matches that filter'}
-            </p>
+            <EmptyState
+              title={accounts.length === 0 ? 'No machine accounts' : 'Nothing matches that filter'}
+            />
           ) : null}
         </div>
       </div>
