@@ -86,6 +86,12 @@ not another fails here too.
 matrix (amd64 + arm64) without producing output. They are not in `verify`
 because they are slow; run them when you touch a Dockerfile.
 
+**`make backend-vuln` / `make agent-vuln` / `make cli-vuln`** run
+`govulncheck@latest` against each Go module. They are not in `verify` because
+a new advisory would turn the gate red on every branch sometimes before a fix
+exists — that is `pr-checks.yml`'s job, not the local gate's. Run one of these
+when you add or bump a dependency and want to check immediately.
+
 ## Where each kind of test lives
 
 ### Backend

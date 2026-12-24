@@ -48,10 +48,11 @@ DOCKER_CLI   = docker run --rm -v $(PWD)/cli:/app -v kubemg-go-mod:/go/pkg/mod -
 DOCKER_NODE  = docker run --rm -v $(PWD)/frontend:/app -v kubemg-npm:/root/.npm -w /app $(NODE_IMAGE)
 
 .PHONY: help build test verify manifest-check chart-test images-check \
-        backend-build backend-test backend-vet backend-tidy \
-        agent-build agent-test agent-vet agent-tidy agent-image agent-image-check agent-push \
+        backend-build backend-test backend-vet backend-tidy backend-vuln \
+        agent-build agent-test agent-vet agent-tidy agent-image agent-image-check agent-push agent-vuln \
         shell-image shell-image-check shell-push \
         frontend-install frontend-build frontend-lint frontend-test frontend-contrast \
+        cli-vuln \
         docs-build docs-serve \
         image image-check image-push save-images \
         up down reset logs ps e2e-up e2e-down
@@ -97,6 +98,9 @@ backend-vet: ## Run go vet
 backend-tidy: ## Run go mod tidy
 	$(DOCKER_GO) go mod tidy
 
+backend-vuln: ## Scan the server module for known CVEs with govulncheck
+	$(DOCKER_GO) go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
 ## ---- agent (open source) ----
 agent-build: ## Compile the static agent binary
 	$(DOCKER_AGENT) sh -c "CGO_ENABLED=0 go build -ldflags '-s -w -X main.version=$(AGENT_VERSION)' -o kubemg-agent ./cmd/agent"
@@ -109,6 +113,9 @@ agent-vet: ## Run go vet on the agent
 
 agent-tidy: ## Run go mod tidy on the agent
 	$(DOCKER_AGENT) go mod tidy
+
+agent-vuln: ## Scan the agent module for known CVEs with govulncheck
+	$(DOCKER_AGENT) go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 ## ---- kubemg CLI (open source, Apache-2.0) ----
 CLI_VERSION ?= $(KUBEMG_VERSION)
@@ -124,6 +131,9 @@ cli-vet: ## Run go vet on the CLI
 
 cli-tidy: ## Run go mod tidy on the CLI
 	$(DOCKER_CLI) go mod tidy
+
+cli-vuln: ## Scan the CLI module for known CVEs with govulncheck
+	$(DOCKER_CLI) go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 # Every published platform, as the archives a release carries — the same script
 # the release workflow runs. zip is installed for the Windows archives.
