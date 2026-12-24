@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -281,6 +282,43 @@ func pageFetcher(s *server, c *gin.Context, user *db.User, cluster *db.Cluster,
 		}
 		return resp.Status, resp.Body, true
 	}
+}
+
+// asyncPageFetcher is pageFetcher for concurrent reads. It captures the proxy
+// error rather than writing it to c immediately, so the caller can render it
+// in the main goroutine after all concurrent readers have joined.
+func asyncPageFetcher(ctx context.Context, s *server, user *db.User, cluster *db.Cluster,
+	grant db.UserClusterAccess, path string,
+) (fetch listPageFetcher, netErr func() error) {
+	var captured error
+	return func(limit int, cont string) (int, []byte, bool) {
+		resp, err := s.proxy.Call(ctx, user, cluster, grant,
+			http.MethodGet, pagedPath(path, limit, cont), nil, nil)
+		if err != nil {
+			if bastion.IsResponseTooLarge(err) {
+				return pageTooLarge, nil, true
+			}
+			captured = err
+			return 0, nil, false
+		}
+		return resp.Status, resp.Body, true
+	}, func() error { return captured }
+}
+
+// fetchListAsync is fetchList for concurrent reads. It appends up to
+// maxListItems items to out and returns the walk's status plus any proxy
+// error. The proxy error is captured rather than written to c, so the
+// caller can safely call it from a goroutine and render the error in the
+// main goroutine after all readers join.
+func fetchListAsync[T any](ctx context.Context, s *server, user *db.User, cluster *db.Cluster,
+	grant db.UserClusterAccess, path string, out *[]T,
+) (pageWalk, error) {
+	fetch, netErr := asyncPageFetcher(ctx, s, user, cluster, grant, path)
+	walk, ok := walkListPagesFrom(fetch, "", pageSizeFor(path), out)
+	if !ok {
+		return pageWalk{}, netErr()
+	}
+	return walk, nil
 }
 
 // pageSizeFor is the page a list read opens with. Most kinds are small enough

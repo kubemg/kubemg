@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/kubemg/kubemg/backend/pkg/db"
 	"github.com/kubemg/kubemg/backend/pkg/observability"
@@ -368,25 +369,11 @@ func (s *server) clusterWaste(c *gin.Context) {
 
 	podFilter := url.Values{}
 	podFilter.Set("fieldSelector", "status.phase!=Succeeded,status.phase!=Failed")
-	for _, path := range scope.paths(resourceListPath{"/api/v1", "pods"}) {
-		if !fetchList(s, c, user, cluster, grant, path+"?"+podFilter.Encode(), &in.pods) {
-			return
-		}
-	}
-	for _, path := range scope.paths(resourceListPath{"/apis/apps/v1", "statefulsets"}) {
-		if !fetchList(s, c, user, cluster, grant, path, &in.statefulSets) {
-			return
-		}
-	}
-	for _, path := range scope.paths(resourceListPath{"/api/v1", "persistentvolumeclaims"}) {
-		if !fetchList(s, c, user, cluster, grant, path, &in.claims) {
-			return
-		}
-	}
-	for _, path := range scope.paths(resourceListPath{"/api/v1", "services"}) {
-		if !fetchList(s, c, user, cluster, grant, path, &in.services) {
-			return
-		}
+
+	// Run the four independent resource reads concurrently — their latency is
+	// otherwise the sum of round trips and they share nothing.
+	if !s.wasteParallelReads(c, user, cluster, grant, scope, podFilter, &in) {
+		return
 	}
 
 	// PersistentVolumes are cluster-scoped. A scoped grant is not shown them,
@@ -465,6 +452,110 @@ func (s *server) clusterWaste(c *gin.Context) {
 		payload["load_balancers_reason"] = balancersReason
 	}
 	listResponse(c, payload)
+}
+
+// wasteReadErr is the result of one concurrent list read.
+type wasteReadErr struct {
+	walk pageWalk
+	net  error // non-nil when the proxy call itself failed
+}
+
+// add records the latest namespace read result and reports whether the loop
+// should continue to the next namespace. A 410 (truncated) carries forward but
+// does not stop the loop — the subsequent namespaces are still readable. Any
+// other failure stops the loop.
+func (e *wasteReadErr) add(walk pageWalk, net error) bool {
+	walk.truncated = walk.truncated || e.walk.truncated
+	e.walk, e.net = walk, net
+	return net == nil && walk.status == 0 && !walk.unreadable && !walk.tooLarge
+}
+
+// renderWasteReadErr reports the error a concurrent read produced, writing to
+// the HTTP response and returning false when the caller must stop.
+func renderWasteReadErr(c *gin.Context, re wasteReadErr) bool {
+	if re.net != nil {
+		writeCallError(c, re.net, "could not read from the cluster")
+		return false
+	}
+	return re.walk.render(c)
+}
+
+// wasteParallelReads fetches pods, statefulsets, PVCs and services concurrently.
+// Each resource type is independent so their round trips can overlap. Within a
+// resource type the namespace paths are walked sequentially, which preserves the
+// maxListItems budget: a grant covering N namespaces still collects at most
+// maxListItems pods in total, not N×maxListItems. Each type writes to its own
+// field of *in, so no field is accessed from more than one goroutine at once.
+// All gin-context writes happen in the caller's goroutine, after the readers join.
+func (s *server) wasteParallelReads(
+	c *gin.Context,
+	user *db.User,
+	cluster *db.Cluster,
+	grant db.UserClusterAccess,
+	scope readScope,
+	podFilter url.Values,
+	in *wasteInputs,
+) bool {
+	var (
+		podsErr wasteReadErr
+		stsErr  wasteReadErr
+		pvcsErr wasteReadErr
+		svcsErr wasteReadErr
+	)
+	eg, ctx := errgroup.WithContext(c.Request.Context())
+
+	eg.Go(func() error {
+		for _, path := range scope.paths(resourceListPath{"/api/v1", "pods"}) {
+			walk, net := fetchListAsync[wastePod](ctx, s, user, cluster, grant,
+				path+"?"+podFilter.Encode(), &in.pods)
+			if !podsErr.add(walk, net) {
+				break
+			}
+		}
+		return nil
+	})
+	eg.Go(func() error {
+		for _, path := range scope.paths(resourceListPath{"/apis/apps/v1", "statefulsets"}) {
+			walk, net := fetchListAsync[wasteStatefulSet](ctx, s, user, cluster, grant,
+				path, &in.statefulSets)
+			if !stsErr.add(walk, net) {
+				break
+			}
+		}
+		return nil
+	})
+	eg.Go(func() error {
+		for _, path := range scope.paths(resourceListPath{"/api/v1", "persistentvolumeclaims"}) {
+			walk, net := fetchListAsync[wasteClaim](ctx, s, user, cluster, grant,
+				path, &in.claims)
+			if !pvcsErr.add(walk, net) {
+				break
+			}
+		}
+		return nil
+	})
+	eg.Go(func() error {
+		for _, path := range scope.paths(resourceListPath{"/api/v1", "services"}) {
+			walk, net := fetchListAsync[wasteService](ctx, s, user, cluster, grant,
+				path, &in.services)
+			if !svcsErr.add(walk, net) {
+				break
+			}
+		}
+		return nil
+	})
+
+	_ = eg.Wait() // goroutines never return non-nil errors; results are in *Err vars
+
+	// Render errors and cluster refusals in the main goroutine, where it is safe
+	// to write to c. render()'s noteTruncated uses c.Set which Gin guards with its
+	// own mutex, but since all renders happen here there is no concurrent access.
+	for _, re := range []wasteReadErr{podsErr, stsErr, pvcsErr, svcsErr} {
+		if !renderWasteReadErr(c, re) {
+			return false
+		}
+	}
+	return true
 }
 
 const wasteScopedVolumesReason = "PersistentVolumes are cluster-scoped, and your access to this " +
