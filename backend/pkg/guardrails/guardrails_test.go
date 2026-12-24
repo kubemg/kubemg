@@ -387,3 +387,20 @@ func TestAnAPIRuleHoldsAcrossSpellingsOfTheSameCall(t *testing.T) {
 		}
 	}
 }
+
+// When a snapshot holds only terminal rules, hasAPIRules is false and
+// EvaluateAPIRequest must return nil without walking any subject. This is the
+// hasAPIRules short-circuit added so a fleet with only shell guardrails pays
+// nothing on the API proxy path.
+func TestTerminalOnlyRulesDoNotBlockAPIRequests(t *testing.T) {
+	engine := engineWith(t,
+		policy("no exec", 0, `^(kubectl|helm) `, db.GuardrailTargetTerminalExec, db.GuardrailActionBlock),
+	)
+
+	if decision := engine.EvaluateAPIRequest(1, "DELETE", "/api/v1/namespaces/prod"); decision != nil {
+		t.Fatalf("terminal-only snapshot: EvaluateAPIRequest must return nil, got %+v", decision)
+	}
+	if !engine.EvaluateTerminalInput(1, "kubectl delete ns prod").Blocked() {
+		t.Fatal("the terminal rule should still block a typed command")
+	}
+}

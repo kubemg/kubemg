@@ -120,6 +120,10 @@ type Snapshot struct {
 	// this and the split never changes between publishes.
 	global    []rule
 	byCluster map[uint][]rule
+	// hasAPIRules is true when at least one compiled rule covers API requests.
+	// EvaluateAPIRequest skips all subject-string work when it is false, which
+	// is the common case for deployments that have not configured guardrails.
+	hasAPIRules bool
 }
 
 // Compile resolves a rule set from stored policies.
@@ -153,6 +157,9 @@ func Compile(policies []db.GuardrailPolicy) (Snapshot, []error) {
 			re:       re,
 			api:      policy.CoversAPIRequests(),
 			terminal: policy.CoversTerminalInput(),
+		}
+		if compiled.api {
+			snapshot.hasAPIRules = true
 		}
 		if policy.Global() {
 			compiled.scope = ScopeGlobal
@@ -257,9 +264,13 @@ func (e *Engine) EvaluateAPIRequest(clusterID uint, method, path string) *Decisi
 	if e == nil {
 		return nil
 	}
+	snapshot := e.Snapshot()
+	if !snapshot.hasAPIRules {
+		return nil
+	}
 	var warned *Decision
 	for _, subject := range apiSubjects(method, path) {
-		decision := e.evaluate(clusterID, subject, func(r rule) bool { return r.api })
+		decision := e.evaluate(snapshot, clusterID, subject, func(r rule) bool { return r.api })
 		if decision.Blocked() {
 			return decision
 		}
@@ -325,7 +336,7 @@ func (e *Engine) EvaluateTerminalInput(clusterID uint, input string) *Decision {
 	if subject == "" {
 		return nil
 	}
-	return e.evaluate(clusterID, subject, func(r rule) bool { return r.terminal })
+	return e.evaluate(e.Snapshot(), clusterID, subject, func(r rule) bool { return r.terminal })
 }
 
 // covers reports whether a rule applies to the subject being matched.
@@ -337,11 +348,10 @@ type covers func(rule) bool
 // refused, and once one rule says so no other rule can un-say it. A warn is
 // remembered but kept looking, so a cluster rule that blocks is not masked by a
 // global rule that only observes.
-func (e *Engine) evaluate(clusterID uint, subject string, applies covers) *Decision {
+func (e *Engine) evaluate(snapshot Snapshot, clusterID uint, subject string, applies covers) *Decision {
 	if len(subject) > maxSubjectLength {
 		subject = subject[:maxSubjectLength]
 	}
-	snapshot := e.Snapshot()
 
 	var warned *Decision
 	for _, set := range [][]rule{snapshot.global, snapshot.byCluster[clusterID]} {
