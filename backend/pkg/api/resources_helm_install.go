@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	helmchart "helm.sh/helm/v3/pkg/chart"
@@ -425,6 +427,9 @@ func (s *server) helmReleaseExists(c *gin.Context, user *db.User, cluster *db.Cl
 	return len(helmStoredRevisionsOf(list.Items)) > 0
 }
 
+// helmRecordTimeout bounds writing a release down once nobody waits for it.
+const helmRecordTimeout = 30 * time.Second
+
 // writeHelmRevision stores a release as the next revision's Secret, and marks
 // the one it replaces superseded.
 //
@@ -437,6 +442,12 @@ func (s *server) writeHelmRevision(c *gin.Context, user *db.User, cluster *db.Cl
 	grant db.UserClusterAccess, namespace, name string, current *helmStoredRevision,
 	next *helm.Release, status helm.Status,
 ) bool {
+	// Written even when the browser has gone, which is one of the ways a run
+	// ends part-way: the objects it did write are there all the same.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), helmRecordTimeout)
+	defer cancel()
+	c.Request = c.Request.WithContext(ctx)
+
 	document, err := next.Encode()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
