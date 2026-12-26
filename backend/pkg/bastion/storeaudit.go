@@ -2,10 +2,13 @@ package bastion
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"gorm.io/gorm"
 
 	"github.com/kubemg/kubemg/backend/pkg/auditpolicy"
 	"github.com/kubemg/kubemg/backend/pkg/db"
@@ -19,6 +22,10 @@ const (
 	auditBatchSize     = 128
 	auditFlushInterval = 2 * time.Second
 	auditWriteTimeout  = 10 * time.Second
+	// How long to leave an unreachable database alone before the held batch is
+	// tried again, doubling up to the second value.
+	auditRetryDelay    = time.Second
+	auditRetryDelayMax = 15 * time.Second
 )
 
 // AuditSink persists a batch of audit records.
@@ -28,7 +35,9 @@ type AuditSink interface {
 
 // StoreAuditor persists the audit trail asynchronously. Record never blocks:
 // if the queue is full the record is dropped and the drop is itself logged, so
-// a database outage degrades the trail rather than the gateway.
+// a database outage degrades the trail rather than the gateway. A short one, a
+// restart or a failover, costs nothing: the batch in hand is kept and the queue
+// fills behind it until the database answers again.
 //
 // Dropping is the honest trade here. The alternative — blocking the proxy —
 // would turn a slow database into an outage for every kubectl in the fleet, and
@@ -44,6 +53,9 @@ type StoreAuditor struct {
 	policy *auditpolicy.Policy
 
 	queue chan db.AuditEvent
+
+	// retryDelay is auditRetryDelay; a test shortens it.
+	retryDelay time.Duration
 
 	dropped    atomic.Int64
 	suppressed atomic.Int64
@@ -66,6 +78,8 @@ func NewStoreAuditor(sink AuditSink, logger *slog.Logger, policy *auditpolicy.Po
 		policy: policy,
 		queue:  make(chan db.AuditEvent, auditQueueSize),
 		done:   make(chan struct{}),
+
+		retryDelay: auditRetryDelay,
 	}
 }
 
@@ -120,24 +134,24 @@ func (a *StoreAuditor) Run(ctx context.Context) {
 				case event := <-a.queue:
 					batch = append(batch, event)
 					if len(batch) >= auditBatchSize {
-						batch = a.flush(batch)
+						batch = a.flush(ctx, batch)
 					}
 					continue
 				default:
 				}
 				break
 			}
-			a.flush(batch)
+			a.flush(ctx, batch)
 			return
 
 		case event := <-a.queue:
 			batch = append(batch, event)
 			if len(batch) >= auditBatchSize {
-				batch = a.flush(batch)
+				batch = a.flush(ctx, batch)
 			}
 
 		case <-ticker.C:
-			batch = a.flush(batch)
+			batch = a.flush(ctx, batch)
 		}
 	}
 }
@@ -151,24 +165,52 @@ func (a *StoreAuditor) Wait() { <-a.done }
 // answered by very different actions.
 func (a *StoreAuditor) Suppressed() int64 { return a.suppressed.Load() }
 
-// flush writes a batch and returns an empty slice to keep filling.
-func (a *StoreAuditor) flush(batch []db.AuditEvent) []db.AuditEvent {
+// flush writes a batch and returns an empty slice to keep filling. While the
+// database cannot be reached it holds the batch and tries again, until ctx ends;
+// Record goes on filling the queue meanwhile.
+func (a *StoreAuditor) flush(ctx context.Context, batch []db.AuditEvent) []db.AuditEvent {
 	if len(batch) == 0 {
 		return batch
 	}
 
+	delay := a.retryDelay
+	for attempt := 1; ; attempt++ {
+		err := a.write(batch)
+		switch {
+		case err == nil, attempt > 1 && errors.Is(err, gorm.ErrDuplicatedKey):
+			// The rows keep the ids an earlier attempt was given, so a
+			// duplicate means that attempt was stored and only its answer
+			// was lost.
+			if attempt > 1 {
+				a.logger.Info("audit records are being stored again", slog.Int("attempts", attempt))
+			}
+			return batch[:0]
+		case !db.IsUnavailable(err) || ctx.Err() != nil:
+			a.logger.Error("could not persist audit records",
+				slog.Int("count", len(batch)),
+				slog.String("error", err.Error()),
+			)
+			return batch[:0]
+		case attempt == 1:
+			a.logger.Warn("the database is not answering, holding audit records until it does",
+				slog.String("error", err.Error()),
+			)
+		}
+
+		select {
+		case <-ctx.Done(): // one last try, above
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, auditRetryDelayMax)
+	}
+}
+
+func (a *StoreAuditor) write(batch []db.AuditEvent) error {
 	// A detached context: the trail for work that already happened must still
 	// be written even when the server is shutting down.
 	ctx, cancel := context.WithTimeout(context.Background(), auditWriteTimeout)
 	defer cancel()
-
-	if err := a.sink.AppendAuditEvents(ctx, batch); err != nil {
-		a.logger.Error("could not persist audit records",
-			slog.Int("count", len(batch)),
-			slog.String("error", err.Error()),
-		)
-	}
-	return batch[:0]
+	return a.sink.AppendAuditEvents(ctx, batch)
 }
 
 // toAuditRow flattens an in-flight event into its stored form.
