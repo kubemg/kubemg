@@ -493,9 +493,9 @@ function preferredVersion(versions: string[]): string | null {
 function versionRank(version: string): number {
   const parsed = /^v(\d+)(?:(alpha|beta)(\d+))?$/.exec(version)
   if (!parsed) return 0
-  const major = Number(parsed[1])
-  if (!parsed[2]) return major * 1000
-  return major * 1000 - (parsed[2] === 'beta' ? 100 : 200) + Number(parsed[3])
+  // How finished it is comes before how new: `v1` beats `v2beta1`.
+  const stage = { alpha: 1, beta: 2 }[parsed[2]] ?? 3
+  return stage * 1_000_000 + Number(parsed[1]) * 1000 + Number(parsed[3] ?? 0)
 }
 
 /**

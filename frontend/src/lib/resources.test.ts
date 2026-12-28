@@ -102,12 +102,15 @@ describe('discoverCategories', () => {
     const sections = discoverCategories([
       crd('acme.example.com', 'Widget', 'widgets', { versions: ['v1beta1', 'v1', 'v2'] }),
       crd('acme.example.com', 'Gadget', 'gadgets', { versions: ['v1alpha1', 'v1beta1'] }),
+      crd('acme.example.com', 'Policy', 'policies', { versions: ['v1', 'v2beta1', 'v3alpha1'] }),
       crd('acme.example.com', 'Ghost', 'ghosts', { versions: [] }),
     ])
     const keys = sections[0].items.map((item) => item.key)
     expect(keys).toContain('crd:acme.example.com/v2/widgets')
     expect(keys).toContain('crd:acme.example.com/v1beta1/gadgets')
-    expect(keys.length).toBe(2)
+    // A stable version comes before any newer one that is not.
+    expect(keys).toContain('crd:acme.example.com/v1/policies')
+    expect(keys.length).toBe(3)
   })
 
   it('carries the group so two same-named kinds can be told apart', () => {
