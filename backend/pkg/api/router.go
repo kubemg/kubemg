@@ -622,6 +622,7 @@ var wsTicketRoutes = []string{
 func NewRouter(opts Options) *gin.Engine {
 	router := gin.New()
 	trustProxies(router, opts.TrustedProxies, opts.Logger)
+	router.Use(bastion.BreakOffCutResponses())
 	router.Use(gin.Recovery())
 	router.Use(cors.New(corsConfig(opts.AllowedOrigins)))
 	router.Use(securityHeaders(opts.Deployment.TLSEnabled))
