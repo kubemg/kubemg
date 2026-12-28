@@ -561,7 +561,7 @@ func (c *Client) forwardInParts(ctx context.Context, id string, req protocol.Req
 
 	relayed := 0
 	for {
-		n, err := io.ReadFull(resp.Body, buf)
+		n, err := fill(resp.Body, buf)
 		if limit := c.responseLimit(); relayed+n > limit {
 			return protocol.Response{Error: kube.ErrResponseTooLarge.Error()}
 		}
@@ -576,7 +576,7 @@ func (c *Client) forwardInParts(ctx context.Context, id string, req protocol.Req
 				return protocol.Response{Error: "could not relay the response: " + err.Error()}
 			}
 			relayed += n
-		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		case errors.Is(err, io.EOF):
 			// The end of the body: whatever is left rides on the final frame.
 			return protocol.Response{
 				Status: resp.StatusCode,
@@ -587,6 +587,22 @@ func (c *Client) forwardInParts(ctx context.Context, id string, req protocol.Req
 			return protocol.Response{Error: err.Error()}
 		}
 	}
+}
+
+// fill reads until buf is full or the body ends. io.ReadFull does the same but
+// answers io.ErrUnexpectedEOF for a body that ends part-way through buf, which
+// is also what net/http answers for one the API server never finished, and the
+// second must not pass for the first.
+func fill(body io.Reader, buf []byte) (int, error) {
+	n := 0
+	for n < len(buf) {
+		read, err := body.Read(buf[n:])
+		n += read
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // call sends one request to the local API server. A request that could not be
