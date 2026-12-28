@@ -99,6 +99,15 @@ describe('podFailureReason', () => {
     const mixed = pod({ containers: [container('Running'), container('OOMKilled', false)] })
     expect(podFailureReason(mixed)).toBe('OOMKilled')
   })
+
+  it('names what only the pod knows', () => {
+    // The app container is just waiting its turn, or gone with the pod.
+    const init = pod({ phase: 'Pending', containers: [container('PodInitializing')], reason: 'Init:CrashLoopBackOff' })
+    expect(podStateWord(init)).toBe('Init:CrashLoopBackOff')
+    expect(podTone(init)).toBe('bad')
+    expect(podStateWord(pod({ phase: 'Failed', containers: [], reason: 'Evicted' }))).toBe('Evicted')
+    expect(podFailureReason(pod({ phase: 'Terminating', reason: 'Init:Error' }))).toBeNull()
+  })
 })
 
 describe('a pod’s state word', () => {

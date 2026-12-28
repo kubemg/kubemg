@@ -99,6 +99,10 @@ type podView struct {
 	// Resize is a change of CPU or memory the node has not finished applying,
 	// absent when there is none. See podResizeOf.
 	Resize *podResizeView `json:"resize,omitempty"`
+	// Reason is what holds the pod back where no container of its own says so:
+	// an init container or sidecar that fails, as `Init:CrashLoopBackOff`, or why
+	// the node gave the pod up, as `Evicted`. The words are kubectl's.
+	Reason string `json:"reason,omitempty"`
 }
 
 // ephemeralContainerView reports one debug container's state. Kubernetes
@@ -574,9 +578,14 @@ type podObject struct {
 				RestartPolicy string `json:"restartPolicy"`
 			} `json:"resizePolicy"`
 		} `json:"containers"`
+		InitContainers []struct {
+			Name          string `json:"name"`
+			RestartPolicy string `json:"restartPolicy"`
+		} `json:"initContainers"`
 	} `json:"spec"`
 	Status struct {
 		Phase             string         `json:"phase"`
+		Reason            string         `json:"reason"`
 		PodIP             string         `json:"podIP"`
 		Conditions        []podCondition `json:"conditions"`
 		ContainerStatuses []struct {
@@ -593,6 +602,7 @@ type podObject struct {
 				} `json:"terminated"`
 			} `json:"lastState"`
 		} `json:"containerStatuses"`
+		InitContainerStatuses []initContainerStatus `json:"initContainerStatuses"`
 		// EphemeralContainerStatuses is absent entirely until the first debug
 		// container is added — see debugPodContainer — and, unlike an ordinary
 		// container, its "running" state carries no reason to read: presence of
@@ -605,6 +615,55 @@ type podObject struct {
 			} `json:"state"`
 		} `json:"ephemeralContainerStatuses"`
 	} `json:"status"`
+}
+
+type initContainerStatus struct {
+	Name         string `json:"name"`
+	RestartCount int32  `json:"restartCount"`
+	State        struct {
+		Waiting *struct {
+			Reason string `json:"reason"`
+		} `json:"waiting"`
+		Terminated *struct {
+			Reason   string `json:"reason"`
+			ExitCode int32  `json:"exitCode"`
+		} `json:"terminated"`
+	} `json:"state"`
+}
+
+// failure is what the container is failing with, or nothing while it runs, has
+// succeeded or waits for its turn.
+func (s initContainerStatus) failure() string {
+	switch waiting, ended := s.State.Waiting, s.State.Terminated; {
+	case waiting != nil && waiting.Reason != "PodInitializing" && waiting.Reason != "ContainerCreating":
+		return waiting.Reason
+	case ended != nil && ended.ExitCode != 0:
+		if ended.Reason == "" {
+			return fmt.Sprintf("ExitCode:%d", ended.ExitCode)
+		}
+		return ended.Reason
+	}
+	return ""
+}
+
+// initFailure names the first init container or sidecar that fails, and counts
+// the restarts that belong in the pod's own number: a sidecar's always, an init
+// container's while it is what the pod is waiting for.
+func (p podObject) initFailure() (reason string, restarts int32) {
+	sidecar := map[string]bool{}
+	for _, container := range p.Spec.InitContainers {
+		sidecar[container.Name] = container.RestartPolicy == "Always"
+	}
+	for _, status := range p.Status.InitContainerStatuses {
+		failure := status.failure()
+		if failure != "" && reason == "" {
+			reason = "Init:" + failure
+		}
+		if failure != "" || sidecar[status.Name] {
+			restarts += status.RestartCount
+		}
+	}
+	return reason, restarts
 }
 
 func (p podObject) view() podView {
@@ -623,6 +682,10 @@ func (p podObject) view() podView {
 	// this same timestamp. Without it a delete looks as if nothing happened.
 	if p.Metadata.DeletionTimestamp != nil {
 		out.Phase = "Terminating"
+	}
+	out.Reason, out.Restarts = p.initFailure()
+	if p.Status.Phase == "Failed" && p.Status.Reason != "" {
+		out.Reason = p.Status.Reason
 	}
 
 	// Containers come from the spec so a pod that has not started yet still

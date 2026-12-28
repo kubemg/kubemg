@@ -118,7 +118,7 @@ export function podFailureReason(pod: Pod): string | null {
   for (const container of pod.containers) {
     if (CONTAINER_FAILURES.has(container.state)) return container.state
   }
-  return null
+  return pod.reason ?? null
 }
 
 /**
