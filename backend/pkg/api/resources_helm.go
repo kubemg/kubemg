@@ -111,14 +111,28 @@ type helmReleaseView struct {
 func (v helmReleaseView) sortKey() (string, string) { return v.Namespace, v.Name }
 
 // helmRenderable reports whether a release can be re-rendered from what it
-// stores. Helm keeps the whole chart on the release, so this is true of every
-// release Helm itself wrote; it is false only for one written by something that
-// stripped the chart, which nothing — `helm` included — can re-render.
+// stores: not when something stripped the chart, and not when the chart had
+// subcharts and Helm wrote the release, because Helm leaves those out.
 //
 // It is checked on the *read* as well as on the write, because a surface
 // offering an action has to state its limit before the click rather than in the
 // receipt.
 func helmRenderable(release map[string]any) bool {
+	document, err := json.Marshal(release)
+	if err != nil {
+		return false
+	}
+	parsed, err := helm.ParseRelease(document)
+	if err != nil {
+		return false
+	}
+	_, err = parsed.LoadedChart()
+	return err == nil
+}
+
+// helmCarriesChart reports whether a release has a chart at all. A rollback
+// applies a stored manifest, so this is all it asks for.
+func helmCarriesChart(release map[string]any) bool {
 	chart, ok := release["chart"].(map[string]any)
 	if !ok {
 		return false
@@ -526,7 +540,7 @@ func (s *server) showHelmReleaseHistory(c *gin.Context) {
 	}
 
 	body := gin.H{"release": history[0], "history": history}
-	if !helmRenderable(revisions[0].release) {
+	if !helmCarriesChart(revisions[0].release) {
 		body["warning"] = helmUnrollbackableWarning
 	}
 	c.JSON(http.StatusOK, body)
@@ -587,14 +601,13 @@ func (s *server) updateHelmReleaseValues(c *gin.Context) {
 		return
 	}
 
-	// The chart is on the release. A release Helm wrote carries its templates,
-	// its files and its subcharts, so this renders and applies with nothing
-	// configured and nothing reachable — which is what removes the caveat this
-	// endpoint used to travel with.
+	// The chart is on the release, with its templates and its files, so this
+	// renders and applies with nothing configured and nothing reachable — which
+	// is what removes the caveat this endpoint used to travel with.
 	loaded, err := previous.LoadedChart()
 	if err != nil {
-		// A release written by something that stripped the chart. Rare, real,
-		// and the one case where the old behaviour is still the honest one:
+		// The chart was stripped, or it had subcharts and the helm CLI wrote the
+		// release without them. The old behaviour is still the honest one here:
 		// record the values, change nothing, and say so.
 		s.appendHelmValuesOnly(c, user, cluster, grant, namespace, name, current, values)
 		return
@@ -609,8 +622,8 @@ func (s *server) updateHelmReleaseValues(c *gin.Context) {
 }
 
 // appendHelmValuesOnly is what this endpoint used to do for every release and
-// now does for one case only: a release that does not carry its chart, which
-// cannot be re-rendered by anything, `helm` included.
+// now does for one case only: a release that does not carry its whole chart and
+// cannot be re-rendered from what it stores.
 //
 // It is kept rather than turned into a refusal because recording values on such
 // a release is still useful — the next `helm upgrade`, run from somewhere that
@@ -626,7 +639,7 @@ func (s *server) appendHelmValuesOnly(c *gin.Context, user *db.User, cluster *db
 
 // helmUnrenderableWarning states the one remaining case where a values write
 // re-applies nothing, and why.
-const helmUnrenderableWarning = "This release does not carry its chart, so KubeMG could not " +
+const helmUnrenderableWarning = "This release does not carry its whole chart, so KubeMG could not " +
 	"re-render it: the values are recorded as a new revision and nothing running has changed. " +
 	"The next helm upgrade, run where the chart is available, will render from them."
 
