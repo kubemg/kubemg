@@ -585,3 +585,46 @@ describe('initialObjectForm', () => {
     expect(service.ports[0].id).not.toBe(again.ports[0].id)
   })
 })
+
+/*
+ * What is typed into the form is what the cluster has to store. Each expectation
+ * was read back with sigs.k8s.io/yaml, the parser the API server uses.
+ */
+describe('text YAML would read as something else', () => {
+  const entry = (key: string, value: string) => {
+    const form = initialObjectForm('configmaps') as ConfigMapFormValues
+    form.name = 'x'
+    form.entries = [{ id: entryId(), key, value }]
+    return renderObjectManifest(form).split('\ndata:\n')[1]
+  }
+
+  it.each(['y', 'NO', '0x1F', '0b11', '1_000', '.5', '+1', '1:30', '.inf', '2026-01-01', 'foo:', '=', '...'])(
+    'quotes %s, as a value and as a key',
+    (text) => {
+      expect(entry('key', text)).toBe(`  key: "${text}"\n`)
+      expect(entry(text, 'value')).toBe(`  "${text}": value\n`)
+    },
+  )
+
+  it.each(['hello world', 'nginx:1.27-alpine', '10.0.0.1', '8080:80', 'https://example.com/a?b=c', 'v1.2.3', 'yesterday'])(
+    'leaves %s plain',
+    (text) => expect(entry('key', text)).toBe(`  key: ${text}\n`),
+  )
+
+  it('does not lose what follows a tab', () => {
+    expect(entry('key', 'a\t#b')).toBe('  key: "a\\t#b"\n')
+  })
+
+  it('keeps leading spaces and closing newlines of a file', () => {
+    expect(entry('a.conf', '  a: 1\nb: 2\n')).toBe('  a.conf: |2\n      a: 1\n    b: 2\n')
+    expect(entry('a.conf', 'x\n\n')).toBe('  a.conf: |+\n    x\n\n')
+    expect(entry('a.conf', '\n\n')).toBe('  a.conf: "\\n\\n"\n')
+    expect(entry('a.conf', 'dos\r\nfile\r\n')).toBe('  a.conf: "dos\\r\\nfile\\r\\n"\n')
+  })
+
+  it('names an Ingress backend port that is not a number', () => {
+    const form = initialObjectForm('ingresses') as IngressFormValues
+    form.rules = [{ ...form.rules[0], serviceName: 'web', servicePort: 'http' }]
+    expect(renderObjectManifest(form)).toMatch(/port:\n +name: http\n/)
+  })
+})

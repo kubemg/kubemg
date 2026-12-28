@@ -351,8 +351,16 @@ interface YamlMap {
 
 type YamlValue = string | number | boolean | YamlValue[] | YamlMap
 
-/** A scalar YAML would resolve to something other than a string. */
-const YAML_LITERAL = /^(?:true|false|yes|no|on|off|null|~|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$/i
+/**
+ * A scalar YAML would resolve to something other than a string. The API server
+ * reads YAML 1.1, where `y` is a boolean, `0x1F`, `1_000` and `1:30` are numbers
+ * and a date is a timestamp.
+ */
+const YAML_LITERAL =
+  /^(?:true|false|yes|no|on|off|y|n|null|~|=|<<|[-+]?(?:0x[\da-f_]+|0b[01_]+|0o[0-7_]+|\.(?:inf|nan)|\d[\d_]*(?:\.[\d_]*)?(?:e[-+]?\d+)?|\.[\d_]+(?:e[-+]?\d+)?|\d[\d_]*(?::[0-5]?\d)+(?:\.[\d_]*)?)|\d{4}-\d\d?-\d\d?.*)$/i
+/** Characters a plain scalar loses or ends at, or that are not printable. */
+// eslint-disable-next-line no-control-regex
+const YAML_UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff]/
 /** Leading characters that start structure rather than a value. */
 const YAML_LEADING = /^[-?:,[\]{}#&*!|>'"%@`]/
 
@@ -361,6 +369,9 @@ function needsQuote(text: string): boolean {
   if (YAML_LITERAL.test(text)) return true
   if (YAML_LEADING.test(text)) return true
   if (text !== text.trim()) return true
+  if (YAML_UNPRINTABLE.test(text)) return true
+  // `foo:` is a mapping with nothing in it, and `...` ends the document.
+  if (text.endsWith(':') || text.startsWith('...')) return true
   // A colon only opens a mapping when a space follows it, which is why an image
   // reference (`nginx:1.27-alpine`) needs no quotes; a comment only starts
   // where a space precedes the hash.
@@ -373,7 +384,30 @@ function needsQuote(text: string): boolean {
 
 function scalar(value: string | number | boolean): string {
   if (typeof value !== 'string') return String(value)
-  return needsQuote(value) ? JSON.stringify(value) : value
+  return needsQuote(value) ? quote(value) : value
+}
+
+/** A JSON string is a YAML one, except that JSON leaves these three unescaped
+    and YAML takes them for line breaks or drops them. */
+function quote(text: string): string {
+  return JSON.stringify(text).replace(
+    /[\u007f-\u009f\u2028\u2029\ufeff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
+}
+
+/**
+ * The header of the block scalar that keeps a text of several lines as it is, or
+ * null where no block does. `|-`, `|` and `|+` are a text that ends in no
+ * newline, in one and in several. A digit gives the indent, which YAML would
+ * otherwise take from the first line, spaces of its own included.
+ */
+function blockHeader(value: string): string | null {
+  if (YAML_UNPRINTABLE.test(value.replace(/[\n\t]/g, ''))) return null
+  if (value.trim() === '') return null
+  const indent = /^\n*[ \t]/.test(value) ? '2' : ''
+  const end = value.endsWith('\n\n') ? '+' : value.endsWith('\n') ? '' : '-'
+  return `|${indent}${end}`
 }
 
 function isMap(value: YamlValue): value is YamlMap {
@@ -384,8 +418,9 @@ function isMap(value: YamlValue): value is YamlMap {
 function emitMap(map: YamlMap, indent: number): string[] {
   const pad = ' '.repeat(indent)
   const lines: string[] = []
-  for (const [key, value] of Object.entries(map)) {
+  for (const [name, value] of Object.entries(map)) {
     if (value === undefined) continue
+    const key = scalar(name)
     if (Array.isArray(value)) {
       if (value.length === 0) {
         lines.push(`${pad}${key}: []`)
@@ -409,12 +444,12 @@ function emitMap(map: YamlMap, indent: number): string[] {
       lines.push(...inner)
       continue
     }
-    if (typeof value === 'string' && value.includes('\n')) {
-      // Somebody else's file. A block scalar keeps it byte for byte, and `|-`
-      // versus `|` is the difference between a file that ends in a newline and
-      // one that does not — a distinction a config parser can care about.
+    const header = typeof value === 'string' && value.includes('\n') ? blockHeader(value) : null
+    if (typeof value === 'string' && header !== null) {
+      // Somebody else's file, kept byte for byte: whether it ends in a newline
+      // is a distinction a config parser can care about.
       const body = value.endsWith('\n') ? value.slice(0, -1) : value
-      lines.push(`${pad}${key}: ${value.endsWith('\n') ? '|' : '|-'}`)
+      lines.push(`${pad}${key}: ${header}`)
       for (const line of body.split('\n')) {
         lines.push(line === '' ? '' : `${pad}  ${line}`)
       }
@@ -696,7 +731,9 @@ function renderIngress(values: IngressFormValues): string {
     byHost.get(host)?.push({
       path: text(rule.path) ?? '/',
       pathType: rule.pathType,
-      backend: { service: { name: serviceName, port: { number: port } } },
+      backend: {
+        service: { name: serviceName, port: typeof port === 'number' ? { number: port } : { name: port } },
+      },
     })
   }
 
