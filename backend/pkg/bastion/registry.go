@@ -471,7 +471,8 @@ func (t *Tunnel) serve() error {
 			if msg.StreamClose != nil && msg.StreamClose.Error != "" {
 				cause = errors.New(msg.StreamClose.Error)
 			}
-			stream.Close(cause)
+			// The agent ended it, so there is nothing to tell it.
+			stream.end(cause)
 		}
 	}
 }

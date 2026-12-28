@@ -2,6 +2,7 @@ package bastion
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -145,6 +146,43 @@ func TestDeliverRacingCloseNeverPanics(t *testing.T) {
 		}
 		if queued := stream.queued.Load(); queued != 0 {
 			t.Fatalf("after the close, %d bytes are still counted as queued", queued)
+		}
+	}
+}
+
+// Both ways the read loop ends a stream, with a queue nobody is draining. While
+// it waits, no answer, output or pong is read for anybody on the cluster.
+func TestTheReadLoopEndsAStreamWithoutWaitingForTheQueue(t *testing.T) {
+	tunnel := deliveringTunnel()
+	tunnel.queueWait = 5 * time.Second
+	for len(tunnel.out) < cap(tunnel.out) {
+		tunnel.out <- nil
+	}
+
+	started := time.Now()
+	backlogged := newStream("s1", tunnel)
+	backlogged.deliver(StreamData{Data: make([]byte, streamBufferBytes)})
+	backlogged.deliver(StreamData{Data: []byte("one more")})
+	if took := time.Since(started); took > time.Second {
+		t.Fatalf("dropping a backlogged stream held the read loop for %s", took)
+	}
+	if !errors.Is(backlogged.Err(), ErrStreamBacklog) {
+		t.Fatalf("the stream ended with %v", backlogged.Err())
+	}
+
+	// Once there is room the agent is told, so it stops sending.
+	for {
+		select {
+		case frame := <-tunnel.out:
+			if frame == nil {
+				continue
+			}
+			if !strings.Contains(string(frame), string(MessageStreamClose)) {
+				t.Fatalf("queued %s", frame)
+			}
+			return
+		case <-time.After(3 * time.Second):
+			t.Fatal("the agent was never told")
 		}
 	}
 }
