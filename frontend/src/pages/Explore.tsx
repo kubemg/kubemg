@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VulnIndexContext } from '../components/VulnBadge'
 import { indexVulnSummaries, mayAskForVulns } from '../lib/vulnFindings'
 import { ArrowUpRight, CheckSquare, LayoutTemplate, Plus, X } from 'lucide-react'
@@ -747,14 +747,21 @@ export function Explore() {
 
   // Namespaces reload whenever the cluster changes; the current namespace is
   // resolved fresh so it cannot leak across clusters.
+  // The router hands out a new setter with every address, and the clusters are
+  // polled, so the effect is keyed by the id alone and reads the setter here.
+  const writeParams = useRef(setSearchParams)
   useEffect(() => {
-    if (!cluster) return
+    writeParams.current = setSearchParams
+  })
+  const readableId = cluster?.id
+  useEffect(() => {
+    if (readableId === undefined) return
 
     let cancelled = false
     setNamespaces([])
     setNamespaceError(null)
 
-    fetchNamespaces(cluster.id)
+    fetchNamespaces(readableId)
       .then((result) => {
         if (cancelled) return
         setNamespaces(result.namespaces)
@@ -768,7 +775,7 @@ export function Explore() {
         // first one. Read through `setSearchParams`'s functional form rather
         // than the outer `searchParams`, so this effect depends on nothing
         // that changes on every namespace pick — only the cluster.
-        setSearchParams(
+        writeParams.current(
           (previous) => {
             const requested = previous.get(NS_PARAM) ?? ''
             const preferred = requested || readPreferredNamespace()
@@ -791,7 +798,7 @@ export function Explore() {
     return () => {
       cancelled = true
     }
-  }, [cluster, setSearchParams])
+  }, [readableId])
 
   // Once discovery has answered, a selection it could not account for belongs to
   // a cluster that is no longer open. Dropping it back to Pods keeps the sidebar

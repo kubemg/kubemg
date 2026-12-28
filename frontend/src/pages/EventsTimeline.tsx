@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { AlertTriangle, Boxes, Siren, X } from 'lucide-react'
 import { errorMessage, fetchClusterEvents, fetchNamespaces } from '../api/client'
@@ -90,14 +90,21 @@ export function EventsTimeline() {
   // The namespace list is what the scope picker is built from. A grant that can
   // browse a cluster it cannot enumerate keeps its own error rather than sharing
   // the timeline's, since the timeline still reads fine without it.
+  // The router hands out a new setter with every address, and the clusters are
+  // polled, so the effect is keyed by the id alone and reads the setter here.
+  const writeParams = useRef(setSearchParams)
   useEffect(() => {
-    if (!cluster) return
+    writeParams.current = setSearchParams
+  })
+  const readableId = cluster?.id
+  useEffect(() => {
+    if (readableId === undefined) return
 
     let cancelled = false
     setNamespaces([])
     setNamespaceError(null)
 
-    fetchNamespaces(cluster.id)
+    fetchNamespaces(readableId)
       .then((result) => {
         if (cancelled) return
         setNamespaces(result.namespaces)
@@ -105,7 +112,7 @@ export function EventsTimeline() {
         // The timeline opens across everything the caller may see, which is the
         // question it exists to answer — unlike Explore, which opens on one
         // namespace because a list of every pod in a cluster is not a list.
-        setSearchParams(
+        writeParams.current(
           (previous) => {
             if (previous.get(NS_PARAM)) return previous
             const next = new URLSearchParams(previous)
@@ -122,7 +129,7 @@ export function EventsTimeline() {
         // refused while the other is not. Falling back to the everything scope
         // keeps the timeline readable for somebody who may read events but may
         // not enumerate the cluster — the picker is what they lose, not the page.
-        setSearchParams(
+        writeParams.current(
           (previous) => {
             if (previous.get(NS_PARAM)) return previous
             const next = new URLSearchParams(previous)
@@ -136,7 +143,7 @@ export function EventsTimeline() {
     return () => {
       cancelled = true
     }
-  }, [cluster, setSearchParams])
+  }, [readableId])
 
   const readKey =
     cluster && namespace
