@@ -64,7 +64,12 @@ export function LogExplorer({
 
   const source = useSource(cluster.id, 'logs')
 
+  // The newest search. A wide window takes longer than a narrow one, so the
+  // answer to the one before can arrive last.
+  const asked = useRef(0)
+
   const load = useCallback(async () => {
+    const search = ++asked.current
     setLoading(true)
     try {
       const response = await queryLogs(cluster.id, {
@@ -74,17 +79,19 @@ export function LogExplorer({
         filter: applied,
         range,
       })
+      if (search !== asked.current) return
       setResult(response.result)
       setExplore(response.grafana_explore ?? null)
       setError(null)
       setMissing(false)
     } catch (err) {
+      if (search !== asked.current) return
       setMissing(unconfigured(err))
       setError(queryError(err, 'Could not search the logs for this window.'))
       setResult(null)
       setExplore(null)
     } finally {
-      setLoading(false)
+      if (search === asked.current) setLoading(false)
     }
   }, [cluster.id, namespace, pod, container, applied, range])
 
