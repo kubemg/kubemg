@@ -1409,7 +1409,13 @@ export function Explore() {
                   namespace: namespaced ? (rowNamespace ?? namespace) : undefined,
                   pod:
                     loaded?.kind === 'pods'
-                      ? loaded.rows.find((row) => row.name === name)
+                      ? // Across all namespaces two pods can share a name, and this
+                        // one is what a shell or a resize is opened on.
+                        loaded.rows.find(
+                          (row) =>
+                            row.name === name &&
+                            (rowNamespace === undefined || row.namespace === rowNamespace),
+                        )
                       : undefined,
                   tab,
                   editing,
