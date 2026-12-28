@@ -86,7 +86,9 @@ export function ClusterAlerts() {
     )
   }
   if (!cluster) return <AppShell title="Alerts">{null}</AppShell>
-  return <AlertsBody cluster={cluster} />
+  // Keyed, so an alarm being edited does not stay open over the next cluster:
+  // saving it there would overwrite that cluster's alarm of the same name.
+  return <AlertsBody key={cluster.id} cluster={cluster} />
 }
 
 function AlertsBody({ cluster }: { cluster: Cluster }) {
