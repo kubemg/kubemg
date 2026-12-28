@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/kubemg/kubemg/backend/pkg/bastion"
 )
 
 /*
@@ -382,4 +384,33 @@ func TestARingSettlesOnceAcrossResyncs(t *testing.T) {
 	ring.markSynced()
 	ring.markFailed(&fakeErr{})
 	ring.markSynced()
+}
+
+// chunkStream is a watch that has already delivered everything it will.
+type chunkStream struct {
+	chunks   chan bastion.StreamData
+	consumed int
+}
+
+func (s *chunkStream) Chunks() <-chan bastion.StreamData { return s.chunks }
+func (s *chunkStream) Consumed(n int)                    { s.consumed += n }
+func (s *chunkStream) Done() <-chan struct{}             { return nil }
+func (s *chunkStream) Err() error                        { return nil }
+
+// A stream ends itself once more is outstanding than it will hold, so a reader
+// that does not report what it took is cut off however fast it reads.
+func TestTheEventWatchReportsWhatItRead(t *testing.T) {
+	stream := &chunkStream{chunks: make(chan bastion.StreamData, 4)}
+	sent := 0
+	for _, chunk := range []string{`{"type":"BOOK`, "MARK\"}\n", "not json\n"} {
+		stream.chunks <- bastion.StreamData{Data: []byte(chunk)}
+		sent += len(chunk)
+	}
+	close(stream.chunks)
+	if err := foldEvents(t.Context(), stream, newEventRing()); err != nil {
+		t.Fatal(err)
+	}
+	if stream.consumed != sent {
+		t.Fatalf("reported %d of %d bytes", stream.consumed, sent)
+	}
 }
