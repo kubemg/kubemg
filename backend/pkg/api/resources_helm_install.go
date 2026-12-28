@@ -235,7 +235,7 @@ func (s *server) upgradeHelmRelease(c *gin.Context) {
 		values = submitted
 	}
 
-	s.renderAndApply(c, user, cluster, grant, namespace, name, current, previous,
+	s.renderAndApply(c, user, cluster, grant, namespace, name, revisions, previous,
 		loaded, values, chartVersion, helmUpgradeDescription)
 }
 
@@ -243,7 +243,7 @@ func (s *server) upgradeHelmRelease(c *gin.Context) {
 // a values edit that can render, and nothing else. It exists so those two cannot
 // drift apart in what they write to the cluster or record on the release.
 func (s *server) renderAndApply(c *gin.Context, user *db.User, cluster *db.Cluster,
-	grant db.UserClusterAccess, namespace, name string, current helmStoredRevision,
+	grant db.UserClusterAccess, namespace, name string, revisions []helmStoredRevision,
 	previous *helm.Release, loaded *helmchart.Chart, values map[string]any,
 	chartVersion, description string,
 ) {
@@ -253,22 +253,16 @@ func (s *server) renderAndApply(c *gin.Context, user *db.User, cluster *db.Clust
 	}
 
 	rendered, err := helm.Render(loaded, values, helm.ReleaseMeta{
-		Name: name, Namespace: namespace, Revision: current.revision + 1, IsUpgrade: true,
+		Name: name, Namespace: namespace, Revision: revisions[0].revision + 1, IsUpgrade: true,
 	}, discovery.capabilities)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	// What the *previous* revision recorded, which is the third document of the
+	// What earlier revisions recorded, which is the third document of the
 	// three-way merge and the only source of what has to be removed.
-	installed, err := helm.ManifestObjects(previous.Manifest, namespace)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "the previous revision's manifest could not be read",
-		})
-		return
-	}
+	installed := installedObjects(revisions, namespace)
 
 	plan, ok := s.planApply(c, discovery, grant, rendered, installed, name, namespace)
 	if !ok {
@@ -284,7 +278,7 @@ func (s *server) renderAndApply(c *gin.Context, user *db.User, cluster *db.Clust
 	}
 
 	next := helm.NextRelease(previous, loaded, values, rendered, status, description)
-	if !s.writeHelmRevision(c, user, cluster, grant, namespace, name, &current, next, status) {
+	if !s.writeHelmRevision(c, user, cluster, grant, namespace, name, revisions, next, status) {
 		return
 	}
 	c.JSON(http.StatusOK, helmWriteResponse(c, next, result, chartVersion, rendered))
@@ -426,7 +420,8 @@ func (s *server) helmReleaseExists(c *gin.Context, user *db.User, cluster *db.Cl
 }
 
 // writeHelmRevision stores a release as the next revision's Secret, and marks
-// the one it replaces superseded.
+// the one it replaces superseded. A failed release replaces nothing: Helm leaves
+// the last one that was deployed marked so, and looks for it on the next upgrade.
 //
 // A **failed** release is still written, and that is deliberate. Helm records a
 // failed install too, and it has to: the objects that *were* created are real,
@@ -434,7 +429,7 @@ func (s *server) helmReleaseExists(c *gin.Context, user *db.User, cluster *db.Cl
 // status is what tells the next `helm upgrade` — and this console — that the
 // release is not in the state its manifest claims.
 func (s *server) writeHelmRevision(c *gin.Context, user *db.User, cluster *db.Cluster,
-	grant db.UserClusterAccess, namespace, name string, current *helmStoredRevision,
+	grant db.UserClusterAccess, namespace, name string, earlier []helmStoredRevision,
 	next *helm.Release, status helm.Status,
 ) bool {
 	document, err := next.Encode()
@@ -481,12 +476,15 @@ func (s *server) writeHelmRevision(c *gin.Context, user *db.User, cluster *db.Cl
 		return false
 	}
 
-	if current != nil {
+	if status != helm.StatusDeployed {
+		return true
+	}
+	for _, replaced := range replacedRevisions(earlier) {
 		// Only once the new revision exists. If this fails the release is still
 		// correct — Helm reads the highest revision — but `helm history` shows
 		// two deployed rows, which the response says rather than swallows.
 		if err := s.supersedeHelmSecret(c, user, cluster, grant,
-			namespace, current.secret, current.release); err != nil {
+			namespace, replaced.secret, replaced.release); err != nil {
 			c.Set(helmSupersedeWarning, err.Error())
 		}
 	}

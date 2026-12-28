@@ -353,6 +353,59 @@ func (s *server) helmRevisions(c *gin.Context, user *db.User, cluster *db.Cluste
 	return revisions, true
 }
 
+// status is what the revision says became of it.
+func (r helmStoredRevision) status() helm.Status {
+	info, _ := r.release["info"].(map[string]any)
+	status, _ := info["status"].(string)
+	return helm.Status(status)
+}
+
+// installedObjects is everything a release may have in the cluster, in the order
+// it was written. That is the manifest of the last revision that went through,
+// and what each one since has added: a run that failed stopped part-way, so what
+// it created is there and what it was going to remove still is as well.
+func installedObjects(revisions []helmStoredRevision, namespace string) []helm.Object {
+	settled := slices.IndexFunc(revisions, func(stored helmStoredRevision) bool {
+		status := stored.status()
+		return status != helm.StatusFailed && !strings.HasPrefix(string(status), "pending-")
+	})
+	if settled < 0 {
+		settled = len(revisions) - 1
+	}
+
+	var objects []helm.Object
+	seen := map[string]bool{}
+	for index := settled; index >= 0; index-- {
+		manifest, _ := revisions[index].release["manifest"].(string)
+		recorded, err := helm.ManifestObjects(manifest, namespace)
+		if err != nil {
+			continue
+		}
+		for _, object := range recorded {
+			if key := object.APIVersion + "|" + object.Ref(); !seen[key] {
+				seen[key] = true
+				objects = append(objects, object)
+			}
+		}
+	}
+	return objects
+}
+
+// replacedRevisions is what a new deployed revision supersedes: the ones marked
+// deployed, or the newest where a failed first install left none.
+func replacedRevisions(revisions []helmStoredRevision) []helmStoredRevision {
+	var deployed []helmStoredRevision
+	for _, stored := range revisions {
+		if stored.status() == helm.StatusDeployed {
+			deployed = append(deployed, stored)
+		}
+	}
+	if len(deployed) == 0 && len(revisions) > 0 {
+		return revisions[:1]
+	}
+	return deployed
+}
+
 // helmStoredRevisionsOf decodes a release-Secret list into its revisions, newest
 // first — which is both what a history reads as and what makes the first entry
 // the current revision for everything else here.
@@ -604,7 +657,7 @@ func (s *server) updateHelmReleaseValues(c *gin.Context) {
 	if loaded.Metadata != nil {
 		chartVersion = loaded.Metadata.Version
 	}
-	s.renderAndApply(c, user, cluster, grant, namespace, name, current, previous,
+	s.renderAndApply(c, user, cluster, grant, namespace, name, revisions, previous,
 		loaded, values, chartVersion, helmUpdateDescription)
 }
 
@@ -690,7 +743,7 @@ func (s *server) rollbackHelmRelease(c *gin.Context) {
 		return
 	}
 
-	s.applyRollback(c, user, cluster, grant, namespace, name, current, previous, target, wanted)
+	s.applyRollback(c, user, cluster, grant, namespace, name, revisions, previous, target, wanted)
 }
 
 // applyRollback re-applies a stored revision's manifest.
@@ -708,7 +761,7 @@ func (s *server) rollbackHelmRelease(c *gin.Context) {
 // cluster is being moved to that state rather than merely told about it, so the
 // next upgrade diffs against something that is actually there.
 func (s *server) applyRollback(c *gin.Context, user *db.User, cluster *db.Cluster,
-	grant db.UserClusterAccess, namespace, name string, current helmStoredRevision,
+	grant db.UserClusterAccess, namespace, name string, revisions []helmStoredRevision,
 	previous, target *helm.Release, wanted int,
 ) {
 	discovery, ok := s.discoverCluster(c, user, cluster, grant)
@@ -724,13 +777,7 @@ func (s *server) applyRollback(c *gin.Context, user *db.User, cluster *db.Cluste
 		})
 		return
 	}
-	installed, err := helm.ManifestObjects(previous.Manifest, namespace)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "the current revision's manifest could not be read",
-		})
-		return
-	}
+	installed := installedObjects(revisions, namespace)
 
 	// A rollback has no render, so it has no hooks and no CRDs of its own: the
 	// manifest is the release proper, which is exactly what Helm re-applies.
@@ -757,7 +804,7 @@ func (s *server) applyRollback(c *gin.Context, user *db.User, cluster *db.Cluste
 	next.Chart = target.Chart
 	next.Hooks = target.Hooks
 
-	if !s.writeHelmRevision(c, user, cluster, grant, namespace, name, &current, next, status) {
+	if !s.writeHelmRevision(c, user, cluster, grant, namespace, name, revisions, next, status) {
 		return
 	}
 
