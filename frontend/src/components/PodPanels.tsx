@@ -395,10 +395,16 @@ export function PodLogView({
     }
   }, [cluster.id, pod.namespace, pod.name, container])
 
+  // Read when the view opens and when it moves to another container, but not when
+  // following ends: what was followed is what somebody stopped to look at, and a
+  // container that is gone has nothing left to read it from again.
+  const streaming = useRef(following)
   useEffect(() => {
-    if (following) return
-    void load()
-  }, [load, following])
+    streaming.current = following
+  }, [following])
+  useEffect(() => {
+    if (!streaming.current) void load()
+  }, [load])
 
   // Following opens a streamed response and appends as it arrives. Aborting the
   // fetch is what closes the stream, which the bastion records as a clean end.
