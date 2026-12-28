@@ -72,8 +72,19 @@ func (s *server) startAuditPolicyRefresher(ctx context.Context) {
 // logged and left for the next pass: an audit table that is temporarily too big
 // is a far smaller problem than a background goroutine that gives up on the
 // first transient database error.
+//
+// Settings that cannot be read end the pass too. The fallback is the window the
+// server was started with, and deleting by that one would throw away what an
+// administrator chose to keep for longer.
 func (s *server) pruneAudit(ctx context.Context) {
-	resolved := s.settings(ctx)
+	resolved, err := s.readSettings(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log().Warn("audit retention pass skipped, the settings could not be read",
+				slog.String("error", err.Error()))
+		}
+		return
+	}
 	days := resolved.AuditRetentionDays
 	if days < minAuditRetentionDays {
 		days = defaultAuditRetentionDays
