@@ -269,6 +269,8 @@ func pumpExec(ctx context.Context, stream *Stream, stdin []byte) (*ExecResult, e
 
 	result := &ExecResult{}
 	for {
+		// Not stream.Done as well: Chunks closes with the stream, after what had
+		// already arrived, and the verdict is the last thing to arrive.
 		select {
 		case chunk, open := <-stream.Chunks():
 			if !open {
@@ -290,8 +292,6 @@ func pumpExec(ctx context.Context, stream *Stream, stdin []byte) (*ExecResult, e
 				result.Status, result.Failed = readExecStatus(chunk.Data[1:])
 				return result, nil
 			}
-		case <-stream.Done():
-			return result, stream.Err()
 		case <-ctx.Done():
 			return result, ctx.Err()
 		}
