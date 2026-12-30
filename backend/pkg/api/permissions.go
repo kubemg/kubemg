@@ -37,11 +37,21 @@ type permissionResponse struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
+// Why a custom grant is refused where it cannot work. It is said at the grant,
+// because the alternative is a role that quietly gives its holder nothing.
+const (
+	customNeedsGroupReason = "the custom role is for a group: it asserts only the group's team name to the cluster, " +
+		"so a Role bound to that name decides what the members may do. Grant a user view, edit or cluster-admin, " +
+		"or put them in a group"
+	customNeedsAgentReason = "the custom role needs an agent cluster: a direct-mode cluster has no team group for a " +
+		"Role to be bound to"
+)
+
 type assignPermissionRequest struct {
 	SubjectType string   `json:"subject_type" binding:"required,oneof=user group"`
 	SubjectID   uint     `json:"subject_id" binding:"required"`
 	ClusterID   uint     `json:"cluster_id" binding:"required"`
-	K8sRole     string   `json:"k8s_role" binding:"required,oneof=cluster-admin edit view"`
+	K8sRole     string   `json:"k8s_role" binding:"required,oneof=cluster-admin edit view custom"`
 	Namespaces  []string `json:"namespaces"`
 }
 
@@ -143,6 +153,13 @@ func (s *server) assignPermission(c *gin.Context) {
 		return
 	}
 
+	// custom asserts none of the built-in role groups, so it means something only
+	// as the grant of a group, whose team group the cluster binds a Role to.
+	if req.K8sRole == db.K8sRoleCustom && req.SubjectType != subjectGroup {
+		c.JSON(http.StatusBadRequest, gin.H{"error": customNeedsGroupReason})
+		return
+	}
+
 	ctx := c.Request.Context()
 	cluster, err := s.store.ClusterByID(ctx, req.ClusterID)
 	if errors.Is(err, db.ErrNotFound) {
@@ -151,6 +168,10 @@ func (s *server) assignPermission(c *gin.Context) {
 	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load the cluster"})
+		return
+	}
+	if req.K8sRole == db.K8sRoleCustom && !cluster.UsesAgent() {
+		c.JSON(http.StatusConflict, gin.H{"error": customNeedsAgentReason})
 		return
 	}
 
@@ -197,6 +218,12 @@ func (s *server) assignPermission(c *gin.Context) {
 	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load the group"})
+		return
+	}
+
+	if req.K8sRole == db.K8sRoleCustom && !db.ValidTeamGroupName(group.K8sName) {
+		c.JSON(http.StatusConflict, gin.H{"error": "the custom role needs the group to have a Kubernetes name, " +
+			"and this group has none yet; it is given one when the server migrates"})
 		return
 	}
 

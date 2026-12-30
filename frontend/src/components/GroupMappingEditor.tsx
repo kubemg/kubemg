@@ -52,6 +52,7 @@ const ROLE_LABEL: Record<K8sRole, string> = {
   view: 'View',
   edit: 'Edit',
   'cluster-admin': 'Cluster admin',
+  custom: 'Custom',
 }
 
 type Draft = {
@@ -352,7 +353,10 @@ function MappingSheet({
           onChange={(event) => set('target_k8s_role', event.target.value as K8sRole | '')}
         >
           <option value="">None</option>
-          {(Object.keys(ROLE_LABEL) as K8sRole[]).map((role) => (
+          {/* A rule's role is a direct grant, with no group and so no team name for a
+              cluster to bind a Role to, which is all `custom` is. It is granted to a
+              group instead, and the rule adds people to that group. */}
+          {(Object.keys(ROLE_LABEL) as K8sRole[]).filter((role) => role !== 'custom').map((role) => (
             <option key={role} value={role}>
               {ROLE_LABEL[role]}
             </option>
