@@ -66,9 +66,9 @@ type postureAckRequest struct {
 // finding. See the file header: a `view` grant may read every finding a
 // scan produces and may not silence any of them.
 func (s *server) requirePostureWriteGrant(c *gin.Context, grant db.UserClusterAccess) bool {
-	if grant.K8sRole == db.K8sRoleView {
+	if db.K8sRoleLeast(grant.K8sRole) {
 		c.JSON(http.StatusForbidden, gin.H{
-			"error": "acknowledging a posture finding needs edit access to this cluster, not just view",
+			"error": "acknowledging a posture finding needs edit access to this cluster, not just view or a custom role",
 		})
 		return false
 	}

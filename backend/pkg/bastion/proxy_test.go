@@ -578,3 +578,41 @@ func TestTunnelFailureRelaysClusterRefusal(t *testing.T) {
 		})
 	}
 }
+
+// A custom grant asserts none of the built-in role groups: the person,
+// kubemg:users and the confirmed team group, and nothing else. The cluster's
+// bindings to the team group decide what the caller may do.
+func TestImpersonationGroupsForACustomGrantCarryNoRoleGroup(t *testing.T) {
+	cluster := agentCluster("payments")
+	grant := db.UserClusterAccess{K8sRole: db.K8sRoleCustom, TeamGroups: []string{"payments"}}
+	want := []string{"kubemg:users", "kubemg:g:payments"}
+	got := ImpersonationGroups(grant, cluster)
+	if !slices.Equal(got, want) {
+		t.Fatalf("groups = %v, want %v", got, want)
+	}
+	for _, g := range got {
+		if g == "kubemg:view" || g == "kubemg:edit" || g == "kubemg:cluster-admin" {
+			t.Fatalf("a custom grant asserted the role group %q", g)
+		}
+	}
+
+	// Until the team is confirmed there is nothing for the cluster to bind, so the
+	// call carries kubemg:users alone: the narrowest identity there is, and the
+	// withheld team is on the audit row.
+	unconfirmed := agentCluster()
+	if got := ImpersonationGroups(grant, unconfirmed); !slices.Equal(got, []string{"kubemg:users"}) {
+		t.Fatalf("unconfirmed team: groups = %v, want kubemg:users alone", got)
+	}
+	if got := WithheldTeamGroups(grant, unconfirmed); !slices.Equal(got, []string{"kubemg:g:payments"}) {
+		t.Fatalf("withheld = %v, want the team", got)
+	}
+
+	// Merged with a view grant from another group, the caller keeps view and
+	// gets both teams.
+	merged := db.MergeAccess(grant, db.UserClusterAccess{K8sRole: db.K8sRoleView, TeamGroups: []string{"platform"}})
+	both := agentCluster("payments", "platform")
+	wantMerged := []string{"kubemg:view", "kubemg:users", "kubemg:g:payments", "kubemg:g:platform"}
+	if got := ImpersonationGroups(merged, both); !slices.Equal(got, wantMerged) {
+		t.Fatalf("merged groups = %v, want %v", got, wantMerged)
+	}
+}

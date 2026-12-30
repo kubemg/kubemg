@@ -189,7 +189,7 @@ func narrowGitopsRecord(record gitopsRecord, grant db.UserClusterAccess) (gitops
 	if len(allowed) > 0 && record.Remote != "" {
 		return gitopsRecord{}, false
 	}
-	hideSecrets := grant.K8sRole == "" || grant.K8sRole == db.K8sRoleView
+	hideSecrets := db.K8sRoleLeast(grant.K8sRole)
 
 	kept := make([]gitopsResource, 0, len(record.Resources))
 	for _, resource := range record.Resources {

@@ -617,3 +617,20 @@ func TestAcknowledgePostureFindingRefusesUnknownRule(t *testing.T) {
 			http.StatusBadRequest, rec.Code, rec.Body.String())
 	}
 }
+
+// A custom grant may not acknowledge a finding either: it is below view.
+func TestAcknowledgePostureFindingRefusesCustomGrant(t *testing.T) {
+	env := newTestEnv(t)
+	user := env.store.addUser("custom", "secret123", "user")
+	cluster := env.store.addAgentCluster("edge", "dev", "agent-token")
+	env.store.grant(user.ID, cluster.ID, db.K8sRoleCustom, nil)
+
+	rec := env.do(t, http.MethodPost, "/api/v1/clusters/"+itoa(cluster.ID)+"/resources/posture/ack", env.tokenFor(t, user),
+		map[string]any{
+			"kind": "Pod", "namespace": "payments", "name": "debug-tools",
+			"rule": string(rulePrivileged), "reason": "runs privileged on purpose for a hardware test",
+		})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected status %d for a custom grant, got %d (%s)", http.StatusForbidden, rec.Code, rec.Body.String())
+	}
+}

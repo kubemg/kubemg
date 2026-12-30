@@ -2,6 +2,7 @@ package db
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -165,5 +166,35 @@ func TestNormalizeShortName(t *testing.T) {
 func TestNormalizeShortNameNeverExceedsTheChip(t *testing.T) {
 	if got := NormalizeShortName("abcdefghij"); len(got) != MaxShortNameLen {
 		t.Fatalf("expected %d characters, got %q", MaxShortNameLen, got)
+	}
+}
+
+// A custom grant is below view: it never wins a merge and it never lowers one.
+// An empty role is read as view, so it is not lowered by custom either.
+func TestMergeAccessRanksCustomBelowView(t *testing.T) {
+	custom := UserClusterAccess{K8sRole: K8sRoleCustom, TeamGroups: []string{"payments"}}
+	for _, other := range []string{K8sRoleView, K8sRoleEdit, K8sRoleClusterAdmin, ""} {
+		held := UserClusterAccess{K8sRole: other, TeamGroups: []string{"platform"}}
+		for _, merged := range []UserClusterAccess{MergeAccess(custom, held), MergeAccess(held, custom)} {
+			if merged.K8sRole != other {
+				t.Fatalf("custom merged with %q gave %q, want %q", other, merged.K8sRole, other)
+			}
+			if !slices.Equal(merged.TeamGroups, []string{"payments", "platform"}) {
+				t.Fatalf("custom merged with %q lost a team: %v", other, merged.TeamGroups)
+			}
+		}
+	}
+	if got := MergeAccess(custom, custom).K8sRole; got != K8sRoleCustom {
+		t.Fatalf("two custom grants gave %q", got)
+	}
+}
+
+func TestK8sRoleLeast(t *testing.T) {
+	for role, want := range map[string]bool{
+		"": true, K8sRoleCustom: true, K8sRoleView: true, K8sRoleEdit: false, K8sRoleClusterAdmin: false,
+	} {
+		if got := K8sRoleLeast(role); got != want {
+			t.Errorf("K8sRoleLeast(%q) = %v, want %v", role, got, want)
+		}
 	}
 }
